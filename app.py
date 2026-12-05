@@ -127,7 +127,10 @@ def board():
                      WHERE o.history=false AND o.status<>'cancelled' ORDER BY o.updated_at DESC""")
     prods = E.products()
     sold = E.sold_today()
+    last = {r["sku"]: {"delta": float(r["delta"]), "reason": r["reason"], "order_id": r["order_id"]}
+            for r in db.q("SELECT DISTINCT ON (sku) sku, delta, reason, order_id FROM stock_moves ORDER BY sku, id DESC")}
     for p in prods:
+        p["last_move"] = last.get(p["sku"])
         p["alert"] = E.low_stock(p)
         p["sold_today"] = sold.get(p["sku"], 0.0)
         p["days_left"] = round(p["stock"] / p["sold_today"], 1) if p["sold_today"] > 0 else None
