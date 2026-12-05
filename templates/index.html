@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Kiryana Agent — Store Operations</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;650;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
 <script>
   const savedTheme = localStorage.getItem("theme");
   document.documentElement.dataset.theme = savedTheme || (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
@@ -49,7 +49,7 @@
 <main id="stage">
   <!-- ================= CHAT VIEW ================= -->
   <section id="view-chat" class="view active">
-    <div class="page-heading">
+    <div class="page-heading hero-chat">
       <div><span class="eyebrow">CUSTOMER EXPERIENCE</span><h1>Customer chat</h1><p>Take orders, share updates, and keep every detail in view.</p></div>
       <span class="page-caption">CHAT SIMULATOR</span>
     </div>
@@ -100,7 +100,7 @@
 
   <!-- ================= DASHBOARD VIEW ================= -->
   <section id="view-dash" class="view">
-    <div class="page-heading">
+    <div class="page-heading hero-dashboard">
       <div><span class="eyebrow">STORE OVERVIEW</span><h1>Owner dashboard</h1><p>Orders, stock, and decisions at a glance.</p></div>
       <span class="page-caption">UPDATES AUTOMATICALLY</span>
     </div>
@@ -169,7 +169,7 @@
 
   <!-- ================= TRACE VIEW ================= -->
   <section id="view-trace" class="view">
-    <div class="page-heading">
+    <div class="page-heading hero-trace">
       <div><span class="eyebrow">TRANSPARENCY</span><h1>Activity trace</h1><p>Review the steps behind each message and order decision.</p></div>
       <span class="page-caption">PROCESSING LOG</span>
     </div>
