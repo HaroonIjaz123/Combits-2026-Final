@@ -85,12 +85,12 @@ def yes_no(text):
 
 def first_number(text):
     m = re.search(r"\d+(?:\.\d+)?", text or "")
-    if m:
-        return float(m.group(0))
-    for w, v in RULES["number_words"].items():
-        if w in tokens(text) and w != "darjan":
-            return v
-    return None
+    return float(m.group(0)) if m else None  # words like 'do' ('kar do') are left to the LLM
+
+
+def truthy(v):
+    """LLM JSON sometimes returns booleans as strings ("false")."""
+    return v is True or str(v).strip().lower() in ("true", "yes", "1")
 
 
 def vocab():
@@ -160,18 +160,28 @@ def handle(phone, kind="text", text=None, media=None, mime=None, media_path=None
         ans = parse_answer(pending, str(data["answer"])) or str(data["answer"])
         return finish(mid, phone, t0, resolve(phone, cust, state, pending, ans, mid))
 
-    if intent in ("complaint", "question"):
-        did = decision(intent, phone, None, f"{'Complaint' if intent == 'complaint' else 'Question'} from "
+    if intent in ("complaint", "question", "price_dispute"):
+        label = {"complaint": "Complaint", "question": "Question", "price_dispute": "Price dispute"}[intent]
+        did = decision(intent, phone, None, f"{label} from "
                        f"{cust['name'] or phone}: {data.get('transcript') or text}", {"summary": data.get("summary")})
         trace(mid, phone, "risk: routed to owner", {"flag": intent.upper(), "decision_id": did})
-        msg = ("Maazrat chahte hain 🙏 Aap ki shikayat owner ko bhej di gayi hai, woh jald aap se rabta karein ge."
-               if intent == "complaint" else "Yeh sawal main owner ko bhej raha hoon, woh jawab dein ge.")
+        msg = {"complaint": "Maazrat chahte hain 🙏 Aap ki shikayat owner ko bhej di gayi hai, woh jald aap se rabta karein ge.",
+               "price_dispute": "Aap ka bill/rate ka masla owner ko bhej diya hai — woh check kar ke jawab dein ge. Hum khud se raqam tabdeel nahi karte.",
+               "question": "Yeh sawal main owner ko bhej raha hoon, woh jawab dein ge."}[intent]
         return finish(mid, phone, t0, [say(phone, msg)])
 
     if intent == "edit_order" or (data.get("edits") and not items):
-        return finish(mid, phone, t0, edit_flow(phone, cust, data.get("edits") or [], mid))
+        edits = data.get("edits") or []
+        if edits and not edits_touch_open_order(phone, edits):
+            # e.g. '12 kg basmati' while an order exists: not a change to it -> treat as a new order
+            items = [{**e, "confidence": 0.9} for e in edits if e.get("action") in ("set_quantity", "add") and e.get("item")]
+            data["items"] = items
+            trace(mid, phone, "intent corrected (code)", {"from": "edit_order", "to": "new_order",
+                                                         "reason": "edited items are not in the open order"})
+        else:
+            return finish(mid, phone, t0, edit_flow(phone, cust, edits, mid))
 
-    if items or data.get("repeat_last_order"):
+    if items or truthy(data.get("repeat_last_order")):
         db.run("UPDATE messages SET sig=%s WHERE id=%s", (sig, mid))
         return finish(mid, phone, t0, new_order_flow(phone, cust, state, data, mid))
 
@@ -243,7 +253,7 @@ def new_order_flow(phone, cust, state, data, mid):
         db.run("UPDATE orders SET payment=%s WHERE id=%s", (data["payment"], oid))
 
     last = E.last_order(phone)
-    if data.get("repeat_last_order") and last:
+    if truthy(data.get("repeat_last_order")) and last:
         for l in last["lines"]:
             if l.get("removed"):
                 continue
@@ -254,7 +264,7 @@ def new_order_flow(phone, cust, state, data, mid):
     unknown = []
     for it in data.get("items") or []:
         qty, unit = raw_to_qty_unit(it)
-        if it.get("refers_to_last_order") and last:
+        if truthy(it.get("refers_to_last_order")) and last:
             m = E.match(it.get("item"), it.get("item_en"), it.get("brand"), phone)
             cands = set(m["candidates"])
             prev = next((l for l in last["lines"] if l["sku"] in cands), None)
@@ -648,6 +658,23 @@ def edit_flow(phone, cust, edits, mid):
     return apply_edits(o["id"], edits, mid)
 
 
+def edits_touch_open_order(phone, edits):
+    o = db.one("SELECT * FROM orders WHERE phone=%s AND status IN ('new','packed','delivered') AND history=false "
+               "ORDER BY id DESC LIMIT 1", (phone,))
+    if not o:
+        return False
+    skus = {l["sku"] for l in o["lines"] if not l.get("removed")}
+    for e in edits:
+        if e.get("action") in ("change_delivery", "remove"):
+            return True
+        m = E.match(e.get("item"), e.get("item_en"), None, phone)
+        if m["status"] == "ok" and m["sku"] in skus:
+            return True
+        if e.get("action") == "add" and m["status"] != "none":
+            return True
+    return False
+
+
 def describe_edit(e):
     a = e.get("action")
     if a == "change_delivery":
@@ -756,7 +783,7 @@ def owner_resolve(did, action, note=None):
             msgs = apply_edits(oid, d["payload"]["edits"])
         else:
             msgs = [say(phone, f"Order #{oid} pack ho chuka hai, is liye tabdeeli mumkin nahi. Maazrat.", oid)]
-    elif kind in ("complaint", "question"):
+    elif kind in ("complaint", "question", "price_dispute"):
         if note:
             msgs = [say(phone, f"Owner: {note}")]
     elif kind == "duplicate" and action == "approve" and note:

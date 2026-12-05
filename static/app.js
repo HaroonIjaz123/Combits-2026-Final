@@ -174,8 +174,8 @@ async function loadBoard() {
     $("#decList").dataset.sig = dsig;
     $("#decList").innerHTML = decs.map(x => `<div class="dec ${x.kind}" data-id="${x.id}">
       <div class="kind">${x.kind.replace("_", " ")} · ${esc(x.customer || x.phone)}</div><div>${esc(x.summary)}</div>
-      ${["complaint", "question"].includes(x.kind) ? `<input placeholder="Reply to customer (optional)">` : ""}
-      <div class="btnrow"><button class="btn sm ok" data-a="approve">${["complaint", "question"].includes(x.kind) ? "✔ Resolve" : x.kind === "duplicate" || x.kind === "quantity_review" ? "✔ OK" : "✔ Approve"}</button>
+      ${["complaint", "question", "price_dispute"].includes(x.kind) ? `<input placeholder="Reply to customer (optional)">` : ""}
+      <div class="btnrow"><button class="btn sm ok" data-a="approve">${["complaint", "question", "price_dispute"].includes(x.kind) ? "✔ Resolve" : x.kind === "duplicate" || x.kind === "quantity_review" ? "✔ OK" : "✔ Approve"}</button>
       ${["new_credit", "credit_limit", "packed_edit"].includes(x.kind) ? `<button class="btn sm no" data-a="reject">✖ Reject</button>` : ""}
       ${x.order_id ? `<button class="btn sm ghost" data-a="view">Order #${x.order_id}</button>` : ""}</div></div>`).join("") || `<div class="muted">All clear ✨</div>`;
     document.querySelectorAll(".dec button").forEach(b => b.onclick = async () => {

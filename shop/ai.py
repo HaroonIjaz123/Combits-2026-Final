@@ -11,7 +11,7 @@ _clients = {}
 SCHEMA_HINT = {
     "transcript": "verbatim text of the message (for voice: speech-to-text; for photo: OCR of the handwritten list)",
     "language": "one of: urdu | english | roman_urdu | mixed",
-    "intent": "one of: new_order | edit_order | answer | complaint | question | greeting | other",
+    "intent": "one of: new_order | edit_order | answer | complaint | price_dispute | question | greeting | other",
     "repeat_last_order": "true if customer asks for the same as last time / the usual for the WHOLE order",
     "items": [{
         "item": "item word as the customer said it (e.g. chawal, anday, doodh)",
@@ -43,7 +43,9 @@ converted into the quantity field.
 If unit is not stated, unit MUST be null (e.g. '2 anday' -> quantity 2, unit null).
 Use intent=edit_order when the customer changes an order that is already confirmed (remove item, change quantity,
 change delivery day). Use intent=answer when replying to the bot's pending question.
-Complaints about quality/delivery -> complaint. General questions not about placing/editing an order -> question.
+A message that just lists items to buy is a NEW order (intent=new_order, put them in items) even if a confirmed
+order exists; use edit_order only when they clearly change that existing order (remove / make it X / instead / also add to my order).
+Complaints about quality/delivery -> complaint. Disputes about a price or bill amount -> price_dispute. General questions not about placing/editing an order -> question.
 
 Shop item words (for spelling help only): {vocab}
 Conversation context: {context}
@@ -79,8 +81,8 @@ def extract(text=None, media=None, mime=None, vocab="", context=""):
     if text:
         parts.append("Customer message: " + text)
     cfg = types.GenerateContentConfig(response_mime_type="application/json", temperature=0)
-    err = None
-    for key in _keys():
+    errs = []
+    for key in [k for k in _keys() for _ in (0, 1)]:  # each key tried twice
         try:
             t0 = time.time()
             r = _client(key).models.generate_content(model=model_name(), contents=parts, config=cfg)
@@ -93,6 +95,7 @@ def extract(text=None, media=None, mime=None, vocab="", context=""):
             if isinstance(data, list):
                 data = data[0] if data else {}
             return data, meta
-        except Exception as e:  # try backup key
-            err = e
-    raise RuntimeError(f"Gemini call failed: {err}")
+        except Exception as e:  # retry, then backup key
+            errs.append(str(e)[:300])
+            time.sleep(0.6)
+    raise RuntimeError("Gemini call failed: " + " | ".join(errs))
