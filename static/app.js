@@ -268,10 +268,10 @@ async function loadBoard() {
   const d = await api("/api/board");
   products = d.products;
   const s = d.summary;
-  const kp = [["k1", "Today's sales", +s.sales, rs, "var(--accent)"], ["k2", "On credit (khata)", +s.credit, rs, "var(--warn)"],
-    ["k3", "Cash", +s.cash, rs, "var(--accent)"], ["k4", "Orders today", +s.orders, x => Math.round(x), "var(--accent)"],
-    ["k5", "LLM tokens (in/out)", +s.tin + +s.tout, x => Math.round(x).toLocaleString(), "var(--accent)"]];
-  if (!$("#k1")) $("#kpis").innerHTML = kp.map(k => `<div class="kpi glass" style="--c:${k[4]}"><b id="${k[0]}">0</b><span>${k[1]}</span></div>`).join("");
+  const kp = [["k1", "Today's sales", +s.sales, rs, "var(--accent)", "↗"], ["k2", "On credit (khata)", +s.credit, rs, "var(--warn)", "◷"],
+    ["k3", "Cash", +s.cash, rs, "var(--cyan)", "◉"], ["k4", "Orders today", +s.orders, x => Math.round(x), "var(--coral)", "▦"],
+    ["k5", "LLM tokens (in/out)", +s.tin + +s.tout, x => Math.round(x).toLocaleString(), "var(--packed)", "✳"]];
+  if (!$("#k1")) $("#kpis").innerHTML = kp.map(k => `<div class="kpi glass" style="--c:${k[4]}"><span class="kpi-glyph" aria-hidden="true">${k[5]}</span><b id="${k[0]}">0</b><span>${k[1]}</span></div>`).join("");
   kp.forEach(k => countUp($("#" + k[0]), k[2], k[3]));
 
   document.querySelectorAll(".col").forEach(col => {

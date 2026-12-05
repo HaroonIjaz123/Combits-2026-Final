@@ -13,7 +13,7 @@
   const root = new THREE.Group(); ts.add(root);
   const base = new THREE.Mesh(new THREE.CylinderGeometry(6, 6.3, .3, 64), new THREE.MeshStandardMaterial({ color: 0x242735, metalness: .35, roughness: .45 }));
   base.position.y = -.15; root.add(base);
-  const grid = new THREE.PolarGridHelper(6, 12, 6, 64, 0x40455b, 0x40455b); grid.position.y = .01; root.add(grid);
+  const grid = new THREE.PolarGridHelper(6, 12, 6, 64, 0x51476e, 0x51476e); grid.position.y = .01; root.add(grid);
   const bars = {};
 
   function label(text, color) {
@@ -28,7 +28,7 @@
     const max = Math.max(1, ...products.map(p => +p.stock));
     const n = products.length;
     products.forEach((p, i) => {
-      const col = p.alert === "out" ? 0xe28585 : p.alert === "low" ? 0xe1b46c : 0x899bf5;
+      const col = p.alert === "out" ? 0xff7e91 : p.alert === "low" ? 0xffc274 : 0xa995ff;
       let b = bars[p.sku];
       if (!b) {
         const mesh = new THREE.Mesh(new THREE.BoxGeometry(.9, 1, .9), new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: .35, metalness: .3, roughness: .35 }));
@@ -41,7 +41,7 @@
       b.target = Math.max(.08, (p.stock / max) * 4.5);
       if (b.lab) b.mesh.parent.remove(b.lab);
       const labelColor = getComputedStyle(document.documentElement).getPropertyValue("--text").trim();
-      b.lab = label(`${p.sku}\n${(+p.stock).toString()} ${p.unit}`, p.alert === "out" ? "#e28585" : labelColor);
+      b.lab = label(`${p.sku}\n${(+p.stock).toString()} ${p.unit}`, p.alert === "out" ? "#ff7e91" : labelColor);
       root.add(b.lab); b.lab.userData.bar = b;
     });
   }
