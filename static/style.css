@@ -973,3 +973,15 @@ nav { display: flex; flex-direction: column; gap: 5px; }
 
 .report-row { align-items: center; }
 .report-row input[type=date] { padding: 7px 9px; color: var(--text); background: var(--surface-soft); border: 1px solid var(--border); border-radius: 8px; font: inherit; font-size: 12px; }
+
+/* stock change animations */
+.shelf-delta { position: absolute; z-index: 3; padding: 3px 9px; font-size: 12px; font-weight: 700; white-space: nowrap; border-radius: 999px;
+  transform: translate(-50%, -100%); pointer-events: none; animation: deltaRise 2.2s ease-out forwards; }
+.shelf-delta.up { color: #fff; background: #1d9e75; } .shelf-delta.down { color: #fff; background: #e24b4a; }
+@keyframes deltaRise { 0% { opacity: 0; margin-top: 14px; } 12% { opacity: 1; margin-top: 0; } 75% { opacity: 1; } 100% { opacity: 0; margin-top: -26px; } }
+.stbl tr.flash-up td { animation: rowUp 1.8s ease-out; } .stbl tr.flash-down td { animation: rowDown 1.8s ease-out; }
+@keyframes rowUp { 0%, 30% { background: rgba(29,158,117,.22); } 100% { background: transparent; } }
+@keyframes rowDown { 0%, 30% { background: rgba(226,75,74,.2); } 100% { background: transparent; } }
+@media (prefers-reduced-motion: reduce) { .shelf-delta { animation-duration: 1.6s; } .stbl tr td { animation: none !important; } }
+
+.shelf-tip[hidden] { display: none; }

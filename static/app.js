@@ -346,6 +346,7 @@ function renderStockTable() {
   if (tbl.dataset.sig === ssig) return;
   if (tbl.contains(document.activeElement) && document.activeElement.tagName === "INPUT") { tbl.dataset.pending = "1"; return; }  // don't wipe what the owner is typing
   tbl.dataset.sig = ssig; tbl.dataset.pending = "";
+  const prevStock = tbl._prev || {}; tbl._prev = Object.fromEntries(products.map(p => [p.sku, +p.stock]));
   tbl.innerHTML = `<tr><th>SKU</th><th>Item</th><th>Stock</th><th>Reorder at</th><th>Today Rs</th><th>Status</th><th></th></tr>` + products.map(p => {
     const [cls, label] = stStatus(p);
     return `<tr data-sku="${p.sku}">
@@ -356,6 +357,10 @@ function renderStockTable() {
       <td><span class="st ${cls}">${label}</span></td>
       <td><button class="btn sm ghost" data-a="save">Save</button> <button class="btn sm ghost" data-a="more">+ Restock</button></td></tr>`;
   }).join("");
+  products.forEach(p => {
+    const was = prevStock[p.sku]; if (was === undefined || was === +p.stock) return;
+    const tr = tbl.querySelector(`tr[data-sku="${p.sku}"]`); if (tr) tr.classList.add(+p.stock > was ? "flash-up" : "flash-down");
+  });
   tbl.querySelectorAll("input").forEach(i => i.oninput = () => i.classList.toggle("bad", i.value === "" || +i.value < 0));
   tbl.querySelectorAll("button").forEach(b => b.onclick = async () => {
     const tr = b.closest("tr");

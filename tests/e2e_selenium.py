@@ -363,7 +363,10 @@ def main():
         bad = requests.post(app.url + "/api/stock/SUG-01", json={"stock": -5}, timeout=10)
         check("negative stock rejected", bad.status_code == 400, bad.text)
         app.js("openStock('SUG-01')"); time.sleep(1)
-        app.d.find_element(By.ID, "rsQty").send_keys("10"); app.d.find_element(By.ID, "rsBtn").click(); time.sleep(2)
+        app.d.find_element(By.ID, "rsQty").send_keys("10"); app.d.find_element(By.ID, "rsBtn").click(); time.sleep(0.6)
+        badges = app.js("return [...document.querySelectorAll('#tower .shelf-delta')].map(e=>e.textContent)")
+        check("restock animates on the shelf with a '+10 kg restocked' badge", any("+10 kg restocked" in b for b in badges), badges)
+        time.sleep(1.4)
         after_s = next(p["stock"] for p in app.api("/api/board")["products"] if p["sku"] == "SUG-01")
         hist = app.d.find_element(By.CSS_SELECTOR, ".stock-hist").text
         check("+ Restock adds stock (+10 kg) and shows in history", float(after_s) == float(before_s) + 10 and "restock" in hist,
