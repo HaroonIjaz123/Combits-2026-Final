@@ -31,9 +31,16 @@ def cfg():
         "id": "GREEN_API_INSTANCE", "token": "GREEN_API_TOKEN"}.items()}
 
 
+FORCE_DRY = {"on": False}  # switched on by automated tests so they never message real people
+
+
+def forced_dry():
+    return FORCE_DRY["on"] or os.environ.get("WHATSAPP_DRY_RUN", "").lower() in ("1", "true", "yes")
+
+
 def configured():
     c = cfg()
-    return bool(c["url"] and c["id"] and c["token"])
+    return bool(c["url"] and c["id"] and c["token"]) and not forced_dry()
 
 
 def wa_number(phone):
@@ -55,6 +62,8 @@ def _u(path, media=False):
 
 
 def state():
+    if forced_dry():
+        return {"mode": "dry_run", "state": "test mode - sending disabled"}
     if not configured():
         return {"mode": "dry_run", "state": "not configured"}
     try:

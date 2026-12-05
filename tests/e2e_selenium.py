@@ -164,6 +164,11 @@ def main():
         sys.exit(f"App is not running at {args.url}. Start it with: .venv/bin/python app.py")
     print("Resetting data to sample input files…")
     requests.post(args.url + "/api/admin/load", timeout=60)
+    # never send real WhatsApp messages to the made-up test numbers
+    r = requests.post(args.url + "/api/whatsapp/mode", json={"dry_run": True}, timeout=10)
+    if r.status_code != 200 or r.json().get("mode") != "dry_run":
+        sys.exit("Could not switch WhatsApp to test mode - aborting so no real messages are sent.")
+    print("WhatsApp sending disabled for the test run.")
 
     app = App(args.url, args.headed)
     t0 = time.time()
@@ -335,6 +340,7 @@ def main():
         check("suite ran without crashing", False, repr(e), app.shot("crash"))
     finally:
         app.d.quit()
+        requests.post(app.url + "/api/whatsapp/mode", json={"dry_run": False}, timeout=10)
 
     write_report(time.time() - t0)
 

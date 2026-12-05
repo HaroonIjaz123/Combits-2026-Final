@@ -166,6 +166,13 @@ def wa_check():
     return jsonify(whatsapp.lookup(request.args.get("phone", ""), request.args.get("cached") == "1"))
 
 
+@app.post("/api/whatsapp/mode")
+def wa_mode():
+    """Tests switch real sending off/on: {"dry_run": true|false}."""
+    whatsapp.FORCE_DRY["on"] = bool((request.get_json(silent=True) or {}).get("dry_run"))
+    return jsonify(whatsapp.state())
+
+
 @app.get("/api/whatsapp/status")
 def wa_status():
     return jsonify(whatsapp.state())
