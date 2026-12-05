@@ -1003,3 +1003,45 @@ nav { display: flex; flex-direction: column; gap: 5px; }
 :root[data-theme="dark"] .shelf-name .chip.ok { color: #5dcaa5; background: rgba(29,158,117,.2); }
 .shelf-name[data-st="out"] strong { color: #d63c3b; }
 #tower { height: 320px; }
+
+/* shelf zoom / scroll / add item */
+.shelf-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 10px; }
+.zoom-ctl { display: inline-flex; align-items: center; gap: 2px; padding: 2px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+.zoom-ctl button { min-width: 30px; height: 28px; padding: 0 8px; font: inherit; font-size: 16px; font-weight: 700; color: var(--text); background: transparent; border: 0; border-radius: 8px; cursor: pointer; }
+.zoom-ctl button.txt { font-size: 12px; font-weight: 600; }
+.zoom-ctl button:hover { background: var(--accent-soft); }
+.zoom-ctl button:disabled { opacity: .35; cursor: default; background: transparent; }
+#zoomLbl { min-width: 52px; text-align: center; font-size: 12px; font-weight: 600; color: var(--muted); }
+.shelf-hint { flex: 1; font-size: 11px; color: var(--muted); }
+.shelf-scroll { height: 14px; margin-top: 6px; overflow-x: auto; overflow-y: hidden; border-radius: 8px; scrollbar-width: auto; scrollbar-color: var(--accent) var(--surface-soft); }
+.shelf-scroll.off { visibility: hidden; }
+.shelf-scroll > div { height: 1px; }
+.shelf-scroll::-webkit-scrollbar { height: 12px; } .shelf-scroll::-webkit-scrollbar-track { background: var(--surface-soft); border-radius: 8px; }
+.shelf-scroll::-webkit-scrollbar-thumb { background: var(--accent); border-radius: 8px; border: 2px solid var(--surface-soft); }
+.shelf-empty { position: absolute; inset: 0; display: grid; place-items: center; padding: 20px; text-align: center; color: var(--muted); font-size: 14px; }
+.shelf-empty[hidden] { display: none; }
+.shelf-delta.new { color: #fff; background: #6d50df; }
+.shelf-name b { max-width: 112px; overflow: hidden; text-overflow: ellipsis; }
+.item-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px 12px; margin-top: 10px; }
+.item-form label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+.item-form label.wide { grid-column: 1 / -1; }
+.item-form input, .item-form select { padding: 8px 10px; font: inherit; font-size: 13px; color: var(--text); background: var(--surface-soft); border: 1px solid var(--border); border-radius: 8px; }
+.item-form input[aria-invalid="true"], .item-form select[aria-invalid="true"] { border-color: var(--bad); }
+.item-form .err { min-height: 14px; font-size: 11px; color: var(--bad); }
+.item-form .hint { font-size: 11px; color: var(--subtle); }
+.item-form fieldset { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px 12px; margin: 0; padding: 10px 12px; border: 1px dashed var(--border); border-radius: 10px; }
+.item-form legend { padding: 0 6px; font-size: 12px; color: var(--muted); }
+.item-form .actions { grid-column: 1 / -1; display: flex; gap: 8px; justify-content: flex-end; align-items: center; }
+
+/* label density when zoomed out */
+.shelf-labels[data-density="compact"] .shelf-name b, .shelf-labels[data-density="compact"] .shelf-name .chip { display: none; }
+.shelf-labels[data-density="compact"] .shelf-name { min-width: 0; }
+.shelf-labels[data-density="min"] .shelf-name b, .shelf-labels[data-density="min"] .shelf-name .chip,
+.shelf-labels[data-density="min"] .shelf-name small, .shelf-labels[data-density="min"] .shelf-name strong i { display: none; }
+.shelf-labels[data-density="min"] .shelf-name { min-width: 0; } .shelf-labels[data-density="min"] .shelf-name strong { font-size: 13px; }
+.shelf-labels[data-density="min"] .shelf-pct[data-st="ok"], .shelf-labels[data-density="tiny"] .shelf-pct[data-st="ok"] { visibility: hidden; }
+.shelf-labels[data-density="min"] .shelf-pct, .shelf-labels[data-density="tiny"] .shelf-pct { font-size: 10px; padding: 1px 4px; }
+.shelf-labels[data-density="tiny"] .shelf-name { visibility: hidden; }
+/* stock table scrolls inside its card */
+.stbl-wrap { max-height: 430px; overflow: auto; border-radius: 10px; scrollbar-color: var(--accent) var(--surface-soft); }
+.stbl-wrap .stbl th { position: sticky; top: 0; z-index: 1; background: var(--surface-raised, var(--surface)); }

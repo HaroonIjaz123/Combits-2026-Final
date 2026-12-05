@@ -393,6 +393,73 @@ def main():
         txt = app.d.find_element(By.ID, "traceList").text
         check("trace view shows pipeline steps, JSON, risk flags, tokens",
               has(txt, "extracted json", "language detection", "risk", "tok"), txt[:200], app.shot("trace view"))
+
+        # =========================================================== 5. add item, zoom & scroll, edge cases
+        section = "5. Add new item, shelf zoom / scroll, edge cases"
+        print(f"\n== {section}")
+        app.tab("dash")
+        app.d.execute_script("document.querySelector('.stock').scrollIntoView()"); time.sleep(1)
+        n0 = len(app.api("/api/board")["products"])
+        app.d.find_element(By.ID, "addItemBtn").click(); time.sleep(0.6)
+        app.d.find_element(By.ID, "itemSave").click(); time.sleep(0.4)
+        errs = app.js("return [...document.querySelectorAll('#itemForm .err[data-for]')].map(e=>e.textContent).filter(Boolean)")
+        check("add-item form blocks empty submit with field errors", len(errs) >= 4, errs)
+        fld = lambda n: app.d.find_element(By.CSS_SELECTOR, f"#itemForm [name={n}]")
+        fld("name").send_keys("Test Milkpak (1L Pack)"); Select(fld("unit")).select_by_value("pack")
+        fld("price").send_keys("300"); fld("stock").send_keys("18"); fld("aliases").send_keys("milkpak")
+        app.d.find_element(By.ID, "itemSave").click(); time.sleep(0.9)
+        prods = app.api("/api/board")["products"]
+        new = next((p for p in prods if p["name"] == "Test Milkpak (1L Pack)"), None)
+        badges = app.js("return [...document.querySelectorAll('#tower .shelf-delta')].map(e=>e.textContent)")
+        check("new item saved, gets a bin on the shelf and a 'New item added' animation badge",
+              new and len(prods) == n0 + 1 and "New item added" in badges, {"sku": new and new["sku"], "badges": badges},
+              app.shot("new item added"))
+        time.sleep(1.5)
+        check("new item appears in the stock table", bool(app.d.find_elements(By.CSS_SELECTOR, f"#stockTbl tr[data-sku='{new['sku']}']")))
+        dup = requests.post(app.url + "/api/products", json={"name": "test milkpak (1l pack)", "unit": "pack", "price": 1, "stock": 1}, timeout=10)
+        bad = requests.post(app.url + "/api/products", json={"name": "X item", "unit": "litre", "price": -5, "stock": "abc",
+                                                              "bulk_min": 10, "bulk_price": 900}, timeout=10).json()
+        check("duplicate name and invalid unit/price/stock are rejected", dup.status_code == 400 and
+              {"unit", "price", "stock"} <= set(bad.get("errors", {})), [dup.text[:120], bad])
+        app.customer("+92-300-5550004")
+        r = app.send("2 milkpak bhej dein")
+        check("chat bot can sell the new item right away", has(r, "test milkpak"), r)
+        app.send("haan")
+        rm = requests.delete(f"{app.url}/api/products/{new['sku']}", timeout=10)
+        check("an item that is in an order can't be removed (409)", rm.status_code == 409, rm.text[:150])
+        tmp = requests.post(app.url + "/api/products", json={"name": "Temp Remove Me", "unit": "kg", "price": 50, "stock": 5}, timeout=10).json()
+        rm2 = requests.delete(f"{app.url}/api/products/{tmp['sku']}", timeout=10)
+        check("an unused item can be removed", rm2.status_code == 200, rm2.text[:150])
+
+        for i, nm in enumerate(["Daal Chana", "Daal Masoor", "Cooking Oil (5L)", "Atta (10kg)", "Tapal Tea (450g)",
+                                "Shan Salt (800g)", "Bread Large", "Habib Ghee (1kg)", "Besan"]):
+            requests.post(app.url + "/api/products", json={"name": nm, "unit": ["kg", "pack", "piece"][i % 3],
+                                                           "price": 90 + i * 40, "stock": 12 + i * 3}, timeout=10)
+        app.tab("dash"); app.d.execute_script("document.querySelector('.stock').scrollIntoView()"); time.sleep(4)
+        overlap_js = """const r=document.querySelector('#tower').getBoundingClientRect();
+          const els=[...document.querySelectorAll('#tower .shelf-name')].filter(e=>e.style.display!=='none' && getComputedStyle(e).visibility!=='hidden').map(e=>e.getBoundingClientRect());
+          let o=0; for(let i=0;i<els.length;i++) for(let j=i+1;j<els.length;j++){const a=els[i],b=els[j]; if(a.left<b.right-2&&b.left<a.right-2&&a.top<b.bottom&&b.top<a.bottom) o++;}
+          return {shown: els.length, overlaps: o, outside: els.filter(b=>b.left<r.left-1||b.right>r.right+1).length}"""
+        lbl = app.d.find_element(By.ID, "zoomLbl").text
+        sc_on = not app.js("return document.querySelector('#shelfScroll').classList.contains('off')")
+        ov = app.js(overlap_js)
+        check("big catalog auto-zooms with a scroll bar, labels readable (no overlap, inside frame)",
+              lbl.startswith("Auto") and sc_on and ov["overlaps"] == 0 and ov["outside"] == 0, {"zoom": lbl, "scroll": sc_on, **ov},
+              app.shot("auto zoom 16 items"))
+        app.d.find_element(By.ID, "zoomIn").click(); time.sleep(0.6)
+        app.js("const s=document.querySelector('#shelfScroll'); s.scrollLeft=s.scrollWidth"); time.sleep(0.8)
+        last = app.api("/api/board")["products"][-1]["sku"]
+        seen = app.js("return [...document.querySelectorAll('#tower .shelf-name')].filter(e=>e.style.display!=='none').map(e=>e.querySelector('small').textContent)")
+        check("zoom in + scroll bar to the end shows the last item", last in seen and app.js(overlap_js)["overlaps"] == 0, seen,
+              app.shot("zoomed and scrolled"))
+        for _ in range(8):
+            app.d.find_element(By.ID, "zoomOut").click()
+        time.sleep(0.8)
+        check("zooming all the way out shows every item without overlapping labels",
+              app.d.find_element(By.ID, "zoomLbl").text == "100%" and app.js(overlap_js)["overlaps"] == 0, app.js(overlap_js),
+              app.shot("zoomed out all"))
+        app.d.find_element(By.ID, "zoomFit").click(); time.sleep(0.5)
+        check("Fit returns to automatic size", app.d.find_element(By.ID, "zoomLbl").text.startswith("Auto"))
     except Exception as e:  # keep the report even if something crashes
         check("suite ran without crashing", False, repr(e), app.shot("crash"))
     finally:

@@ -232,6 +232,99 @@ def _num_arg(v, name):
     return x
 
 
+UNITS = ("kg", "pack", "dozen", "piece")
+
+
+@app.post("/api/products")
+def product_add():
+    """Owner adds a new item to the catalog. Everything validated in code; the bot can sell it immediately."""
+    import re as _re
+    b = request.get_json(silent=True) or {}
+    errs = {}
+    name = " ".join(str(b.get("name") or "").split())
+    if not 2 <= len(name) <= 80:
+        errs["name"] = "Enter a name (2–80 characters)"
+    sku = _re.sub(r"[^A-Z0-9]+", "-", str(b.get("sku") or "").upper()).strip("-")
+    if not sku:
+        base = _re.sub(r"[^A-Z0-9]+", "", name.upper())[:4] or "ITEM"
+        n = 1
+        while db.one("SELECT 1 AS x FROM products WHERE sku=%s", (f"{base}-{n:02d}",)):
+            n += 1
+        sku = f"{base}-{n:02d}"
+    elif not _re.fullmatch(r"[A-Z0-9][A-Z0-9-]{1,19}", sku):
+        errs["sku"] = "SKU: 2–20 letters, digits or dashes"
+    elif db.one("SELECT 1 AS x FROM products WHERE sku=%s", (sku,)):
+        errs["sku"] = f"{sku} already exists"
+    if name and db.one("SELECT 1 AS x FROM products WHERE lower(name)=lower(%s)", (name,)):
+        errs["name"] = "An item with this name already exists"
+    unit = str(b.get("unit") or "").lower()
+    if unit not in UNITS:
+        errs["unit"] = "Choose a unit: " + ", ".join(UNITS)
+    aliases = sorted({a.strip().lower() for a in _re.split(r"[,;/]", str(b.get("aliases") or "")) if a.strip()})
+    if any(len(a) > 30 for a in aliases):
+        errs["aliases"] = "Each alias must be 30 characters or less"
+
+    def num(key, label, required=False, positive=False):
+        v = b.get(key)
+        if v in (None, ""):
+            if required:
+                errs[key] = f"Enter {label}"
+            return None
+        try:
+            x = float(v)
+        except (TypeError, ValueError):
+            errs[key] = f"{label.capitalize()} must be a number"
+            return None
+        if x < 0 or (positive and x == 0) or x > 10_000_000:
+            errs[key] = f"{label.capitalize()} must be {'more than' if positive else 'at least'} 0"
+            return None
+        return x
+
+    price = num("price", "a price", required=True, positive=True)
+    stock = num("stock", "opening stock", required=True)
+    reorder = num("reorder", "reorder level")
+    full = num("full", "full level")
+    bulk_min = num("bulk_min", "bulk quantity", positive=True)
+    bulk_price = num("bulk_price", "bulk price", positive=True)
+    piece_price = num("piece_price", "per-piece price", positive=True)
+    if (bulk_min is None) != (bulk_price is None) and "bulk_min" not in errs and "bulk_price" not in errs:
+        errs["bulk_price"] = "Give both bulk quantity and bulk price, or neither"
+    if bulk_price is not None and price is not None and bulk_price >= price:
+        errs["bulk_price"] = "Bulk price must be lower than the normal price"
+    if piece_price is not None and unit != "dozen":
+        errs["piece_price"] = "Per-piece price only applies to items sold by the dozen"
+    if full is not None and stock is not None and full < stock:
+        full = stock
+    if errs:
+        return jsonify({"ok": False, "errors": errs}), 400
+    rule = f"{bulk_min:g}+ {unit}: Rs {bulk_price:g}/{unit}" if bulk_min else (f"None (Rs {piece_price:g}/egg)" if piece_price else "None")
+    with db.conn() as c:
+        c.execute("""INSERT INTO products (sku,name,aliases,unit,price,bulk_rule,bulk_min,bulk_price,piece_price,stock,
+                                           full_level,reorder_level,updated_at)
+                     VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,now())""",
+                  (sku, name, aliases or [name.lower().split()[0]], unit, price, rule, bulk_min, bulk_price, piece_price,
+                   stock, full or stock, reorder))
+        if stock:
+            c.execute("INSERT INTO stock_moves (sku, delta, reason) VALUES (%s,%s,'new item added')", (sku, stock))
+    return jsonify({"ok": True, "sku": sku})
+
+
+@app.delete("/api/products/<sku>")
+def product_remove(sku):
+    """Remove an item added by mistake. Blocked once it appears in any order (keeps invoices and reports correct)."""
+    used = db.one("""SELECT o.id FROM orders o, jsonb_array_elements(o.lines) l
+                     WHERE l->>'sku'=%s LIMIT 1""", (sku,))
+    if used:
+        return jsonify({"ok": False, "error": f"{sku} is in order #{used['id']}, so it can't be removed. Set its stock to 0 instead."}), 409
+    with db.conn() as c:
+        r = c.execute("DELETE FROM products WHERE sku=%s RETURNING sku", (sku,)).fetchone()
+        if not r:
+            return jsonify({"ok": False, "error": "Unknown SKU"}), 404
+        c.execute("DELETE FROM daily_prices WHERE sku=%s", (sku,))
+        c.execute("INSERT INTO stock_moves (sku, delta, reason) VALUES (%s, 0, 'item removed')", (sku,))
+    return jsonify({"ok": True})
+
+
 @app.post("/api/stock/<sku>/restock")
 def stock_restock(sku):
     """Add delivered quantity (instead of overwriting). Raises the 'full' level if the shelf now holds more."""

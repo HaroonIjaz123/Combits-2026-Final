@@ -384,6 +384,82 @@ $("#shelfPause").onclick = () => {
   $("#shelfPause").textContent = p ? "▶" : "❚❚"; $("#shelfPause").setAttribute("aria-label", p ? "Resume motion" : "Pause motion");
 };
 window.Scene3D.onPick?.(sku => openStock(sku));
+
+/* ---------------- shelf zoom, scroll bar, auto size ---------------- */
+(() => {
+  const sc = $("#shelfScroll"), inner = $("#shelfScrollInner"); if (!sc) return;
+  window.Scene3D.onView?.(v => {
+    const zoomed = v.zoom > 1.001;
+    $("#zoomLbl").textContent = v.auto ? (zoomed ? `Auto ${Math.round(v.zoom * 100)}%` : "Fit") : Math.round(v.zoom * 100) + "%";
+    $("#zoomOut").disabled = !zoomed; $("#zoomIn").disabled = v.zoom >= v.maxZoom - 0.001;
+    sc.classList.toggle("off", !zoomed);
+    inner.style.width = (v.zoom * 100).toFixed(2) + "%";
+    const max = sc.scrollWidth - sc.clientWidth;
+    if (max > 0 && Math.abs(sc.scrollLeft - v.pan * max) > 1) { sc._sync = true; sc.scrollLeft = v.pan * max; }
+    $("#shelfHint").textContent = !v.n ? "" : zoomed
+      ? `Showing about ${Math.max(1, Math.round(v.n / v.zoom))} of ${v.n} items · drag, scroll bar or Shift + scroll to move · Ctrl + scroll to zoom`
+      : `All ${v.n} items shown · use + or Ctrl + scroll to zoom in`;
+  });
+  sc.addEventListener("scroll", () => {
+    if (sc._sync) { sc._sync = false; return; }
+    const max = sc.scrollWidth - sc.clientWidth; if (max <= 0) return;
+    const p = sc.scrollLeft / max;
+    if (Math.abs(p - window.Scene3D.view().pan) > 0.002) window.Scene3D.setPan(p);
+  });
+  $("#zoomIn").onclick = () => window.Scene3D.zoomBy(1.4);
+  $("#zoomOut").onclick = () => window.Scene3D.zoomBy(1 / 1.4);
+  $("#zoomFit").onclick = () => window.Scene3D.fit();
+})();
+
+/* ---------------- add a new item ---------------- */
+$("#addItemBtn") && ($("#addItemBtn").onclick = () => {
+  $("#modalBody").innerHTML = `<h3>Add new item</h3>
+    <p class="muted" style="margin:4px 0 0;font-size:12px">It appears on the shelf, in the stock table and reports, and the chat bot can sell it straight away.</p>
+    <form class="item-form" id="itemForm" novalidate>
+      <label class="wide">Item name *<input name="name" maxlength="80" placeholder="Nestle Milkpak (1L Pack)" required><span class="err" data-for="name"></span></label>
+      <label>Sold by *<select name="unit"><option value="">Choose…</option><option value="kg">kg</option><option value="pack">pack</option><option value="dozen">dozen</option><option value="piece">piece</option></select><span class="err" data-for="unit"></span></label>
+      <label>Price per unit (Rs) *<input name="price" type="number" min="0" step="any" inputmode="decimal" placeholder="300"><span class="err" data-for="price"></span></label>
+      <label>Opening stock *<input name="stock" type="number" min="0" step="any" inputmode="decimal" placeholder="24"><span class="err" data-for="stock"></span></label>
+      <label>Reorder at<input name="reorder" type="number" min="0" step="any" placeholder="default by unit"><span class="err" data-for="reorder"></span></label>
+      <label>Full shelf level<input name="full" type="number" min="0" step="any" placeholder="= opening stock"><span class="err" data-for="full"></span></label>
+      <label>SKU<input name="sku" maxlength="20" placeholder="auto, e.g. MILK-03"><span class="err" data-for="sku"></span></label>
+      <label class="wide">Words customers use (comma separated)<input name="aliases" placeholder="doodh, milkpak, nestle"><span class="hint">Helps the bot match Urdu / Roman Urdu orders.</span><span class="err" data-for="aliases"></span></label>
+      <fieldset><legend>Optional pricing</legend>
+        <label>Bulk from (qty)<input name="bulk_min" type="number" min="0" step="any" placeholder="12"><span class="err" data-for="bulk_min"></span></label>
+        <label>Bulk price (Rs/unit)<input name="bulk_price" type="number" min="0" step="any" placeholder="280"><span class="err" data-for="bulk_price"></span></label>
+        <label id="pieceWrap" hidden>Per-piece price (Rs)<input name="piece_price" type="number" min="0" step="any" placeholder="30"><span class="err" data-for="piece_price"></span></label>
+      </fieldset>
+      <div class="actions"><span class="err" id="formErr"></span><button type="button" class="btn sm ghost" id="itemCancel">Cancel</button><button class="btn sm ok" id="itemSave">Add item</button></div>
+    </form>`;
+  $("#modal").classList.remove("hidden");
+  const f = $("#itemForm");
+  f.name.focus();
+  f.unit.onchange = () => { $("#pieceWrap").hidden = f.unit.value !== "dozen"; if (f.unit.value !== "dozen") f.piece_price.value = ""; };
+  f.oninput = e => { if (e.target.name) { e.target.removeAttribute("aria-invalid"); const el = f.querySelector(`.err[data-for="${e.target.name}"]`); if (el) el.textContent = ""; } $("#formErr").textContent = ""; };
+  $("#itemCancel").onclick = () => $("#modal").classList.add("hidden");
+  f.onsubmit = async e => {
+    e.preventDefault();
+    const data = Object.fromEntries(new FormData(f).entries()), errs = {};
+    if ((data.name || "").trim().length < 2) errs.name = "Enter the item name";
+    if (!data.unit) errs.unit = "Choose how it's sold";
+    if (data.price === "" || !(+data.price > 0)) errs.price = "Enter a price above 0";
+    if (data.stock === "" || +data.stock < 0 || isNaN(+data.stock)) errs.stock = "Enter 0 or more";
+    ["reorder", "full", "bulk_min", "bulk_price", "piece_price"].forEach(k => { if (data[k] !== "" && data[k] != null && (isNaN(+data[k]) || +data[k] < 0)) errs[k] = "Must be 0 or more"; });
+    const show = es => { f.querySelectorAll(".err[data-for]").forEach(el => el.textContent = es[el.dataset.for] || "");
+      Object.keys(es).forEach(k => f[k] && f[k].setAttribute("aria-invalid", "true"));
+      const first = Object.keys(es).find(k => f[k]); if (first) f[first].focus(); };
+    if (Object.keys(errs).length) return show(errs);
+    $("#itemSave").disabled = true;
+    try {
+      const r = await post("/api/products", data);
+      if (!r.ok) { show(r.errors || {}); $("#formErr").textContent = r.errors ? "" : (r.error || "Couldn't add the item"); return; }
+      $("#modal").classList.add("hidden");
+      toast(`${data.name.trim()} added as ${r.sku}`);
+      $("#stockTbl").dataset.sig = ""; await loadBoard();
+    } catch (err) { $("#formErr").textContent = "Couldn't reach the server. Try again."; }
+    finally { const b = $("#itemSave"); if (b) b.disabled = false; }
+  };
+});
 async function openStock(sku) {
   const p = products.find(x => x.sku === sku); if (!p) return;
   const hist = await api(`/api/stock/${encodeURIComponent(sku)}/history`);
@@ -395,10 +471,17 @@ async function openStock(sku) {
     <div class="line"><span>Price today</span><b>${rs(p.today_price)} / ${p.unit}</b></div>
     <div class="stock-form"><label for="rsQty">Delivered</label><input id="rsQty" type="number" min="0" step="any" placeholder="0"> ${p.unit}
       <button class="btn sm ok" id="rsBtn">+ Restock</button><span id="rsErr" style="color:var(--bad);font-size:12px"></span></div>
+    <div class="btnrow" style="justify-content:flex-end"><button class="btn sm ghost" id="rmItem">Remove item</button></div>
     <h3 style="margin-top:12px">Stock history</h3>
     <div class="stock-hist">${hist.map(h => `<div><span>${new Date(h.created_at).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })} · ${esc(h.reason)}</span><b style="color:${+h.delta < 0 ? "var(--bad)" : "#1d9e75"}">${+h.delta > 0 ? "+" : ""}${fmtQ(h.delta)} ${p.unit}</b></div>`).join("") || `<div class="muted">No movements yet.</div>`}</div>`;
   $("#modal").classList.remove("hidden");
   $("#rsQty").oninput = () => { $("#rsErr").textContent = ""; };
+  $("#rmItem").onclick = async () => {
+    if (!confirm(`Remove ${p.name} (${p.sku}) from the catalog? This can't be undone.`)) return;
+    const r = await api(`/api/products/${encodeURIComponent(sku)}`, { method: "DELETE" });
+    if (!r.ok) { $("#rsErr").textContent = r.error; return; }
+    $("#modal").classList.add("hidden"); toast(`${p.sku} removed`); $("#stockTbl").dataset.sig = ""; loadBoard();
+  };
   $("#rsBtn").onclick = async () => {
     const q = +$("#rsQty").value;
     if (!$("#rsQty").value || isNaN(q) || q <= 0) { $("#rsErr").textContent = "Enter a quantity above 0"; return; }

@@ -381,8 +381,8 @@ def price_drafts(lines, cust):
                 return {"type": "ask_qty", "line": l["id"],
                         "question": f"{p['name']} kitna chahiye? ({p['unit']} mein bata dein)"}
             unit_in = l.get("unit_in")
-            if unit_in is None and p["unit"] == "pack" and not p.get("piece_price") and l["qty_in"] == int(l["qty_in"]):
-                unit_in = "pack"  # only one way to sell it: '1 doodh' = 1 pack, no money ambiguity
+            if unit_in is None and p["unit"] in ("pack", "piece") and not p.get("piece_price") and l["qty_in"] == int(l["qty_in"]):
+                unit_in = p["unit"]  # only one way to sell it: '1 doodh' = 1 pack, '2 bread' = 2 pieces
             conv = E.to_catalog_unit(p, l["qty_in"], unit_in)
             if conv is None:
                 n = E.fmt_qty(l["qty_in"])
