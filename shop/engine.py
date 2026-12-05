@@ -181,29 +181,41 @@ def match(item, item_en, brand, phone, qty=1.0, c=None):
             alias_owner.setdefault(a, set()).add(p["sku"])
 
     terms = _terms(item, item_en, brand)
+    phrases = [str(x).lower() for x in (item, item_en, brand) if x and str(x).lower() not in ("null", "none")]
     scored = []
     for p in prods:
         best, specific = 0, False
-        names = list(p["aliases"]) + [p["name"].lower()]
-        for t in terms:
-            for n in names:
-                s = fuzz.ratio(t, n) if " " not in n else fuzz.token_set_ratio(t, n)
+        for t in terms:  # aliases are curated -> any word/phrase may hit them
+            for n in p["aliases"]:
+                s = fuzz.ratio(t, n)
                 if s > best:
                     best = s
-                if s >= 85 and n in alias_owner and len(alias_owner[n]) == 1:
+                if s >= 85 and len(alias_owner.get(n, ())) == 1:
                     specific = True
+        # product name: only if EVERY word of a phrase is in the name ('tarang tea' yes, 'tea leaves' / 'chai patti' no)
+        name_words = re.findall(r"[a-z']+", p["name"].lower())
+        for ph in phrases:
+            words = [w for w in re.findall(r"[a-z']+", ph) if len(w) > 2]
+            if words and all(max(fuzz.ratio(w, nw) for nw in name_words) >= 85 for w in words):
+                best = max(best, 90)
         if best >= 80:
             scored.append({"sku": p["sku"], "score": best, "specific": specific, "p": p})
     if not scored:
         return {"status": "none", "sku": None, "candidates": [], "reason": "no catalog match"}
 
-    if brand:
-        b = [s for s in scored if max(fuzz.partial_ratio(brand.lower(), n) for n in s["p"]["aliases"] + [s["p"]["name"].lower()]) >= 85]
+    brand_missing = None
+    if brand and str(brand).strip().lower() not in ("null", "none", ""):
+        b = [s for s in scored if max(fuzz.partial_ratio(str(brand).lower(), n) for n in s["p"]["aliases"] + [s["p"]["name"].lower()]) >= 85]
         if b:
             scored = b
+        else:
+            brand_missing = str(brand)
     spec = [s for s in scored if s["specific"]]
     if spec:
         scored = spec
+    if brand_missing:
+        return {"status": "ambiguous", "sku": None, "candidates": [s["sku"] for s in scored],
+                "reason": f"brand '{brand_missing}' not in catalog", "brand_missing": brand_missing}
     top = max(s["score"] for s in scored)
     scored = [s for s in scored if s["score"] >= top - 10]
     if len(scored) == 1:
@@ -236,10 +248,11 @@ def substitutes(p, qty, c=None):
 
 # ---------------------------------------------------------------- risk
 
-def sanity(p, qty, customer):
+def sanity(unit, qty, customer):
+    """Unrealistic household quantity in the unit the customer used (kg / pack / dozen / piece)."""
     if customer and customer.get("type") == "wholesale":
         return None
-    limit = RULES["household_max_qty"].get(p["unit"])
+    limit = RULES["household_max_qty"].get(unit)
     if limit and qty > limit:
         # likely an extra zero or two typed: 500 -> 5, 120 -> 12
         for cand in (qty / 100.0, qty / 10.0, qty / 1000.0):

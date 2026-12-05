@@ -1,5 +1,6 @@
 import csv
 import io
+import subprocess
 import json
 import os
 import time
@@ -33,11 +34,28 @@ def index():
 
 
 # ---------------------------------------------------------------- customer side (WhatsApp stream)
+GEMINI_AUDIO = {"audio/wav", "audio/mp3", "audio/mpeg", "audio/aiff", "audio/aac", "audio/ogg", "audio/flac"}
+
+
+def to_mp3(data, mime):
+    """Browser recordings (webm) and WhatsApp/phone formats (m4a, amr, opus) -> mp3 for Gemini."""
+    try:
+        r = subprocess.run(["ffmpeg", "-loglevel", "error", "-i", "pipe:0", "-ac", "1", "-ar", "16000", "-f", "mp3", "pipe:1"],
+                           input=data, capture_output=True, timeout=30)
+        if r.returncode == 0 and r.stdout:
+            return r.stdout, "audio/mp3"
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    return data, mime
+
+
 @app.post("/api/message")
 def message():
     js = request.get_json(silent=True) or {}
-    phone = request.form.get("phone") or js.get("phone")
-    text = request.form.get("text") or js.get("text")
+    phone = (request.form.get("phone") or js.get("phone") or "").strip()
+    text = (request.form.get("text") or js.get("text") or "").strip()
+    if not phone:
+        return jsonify({"error": "phone required"}), 400
     f = request.files.get("file")
     if f:
         data = f.read()
@@ -52,6 +70,10 @@ def message():
                     ".wav": "audio/wav", ".webm": "audio/webm"}.get(ext, "audio/ogg")
         if mime == "video/webm":
             mime = "audio/webm"
+        if kind == "voice" and mime not in GEMINI_AUDIO:
+            data, mime = to_mp3(data, mime)
+        if kind == "photo" and not mime.startswith("image/"):
+            mime = {".png": "image/png", ".webp": "image/webp", ".heic": "image/heic"}.get(ext.lower(), "image/jpeg")
         return jsonify(bot.handle(phone, kind, text or None, data, mime, f"/uploads/{name}"))
     if not text:
         return jsonify({"error": "empty"}), 400
@@ -196,6 +218,9 @@ def admin_load():
 def invoice_pdf(oid):
     lang = request.args.get("lang", "en")
     v = request.args.get("v", type=int)
+    o = db.one("SELECT version FROM orders WHERE id=%s", (oid,))
+    if not o or not o["version"]:
+        return jsonify({"error": "invoice is available after the order is confirmed"}), 404
     pdf = invoice.build(oid, lang, v)
     return Response(pdf, mimetype="application/pdf", headers={
         "Content-Disposition": f"{'attachment' if request.args.get('dl') else 'inline'}; filename=invoice_{oid}_v{v or 'latest'}_{lang}.pdf"})

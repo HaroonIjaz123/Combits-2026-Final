@@ -153,8 +153,10 @@ def handle(phone, kind="text", text=None, media=None, mime=None, media_path=None
     if media and data.get("transcript"):
         db.run("UPDATE messages SET body=%s WHERE id=%s", (data["transcript"], mid))
 
-    intent = data.get("intent") or "other"
-    items = data.get("items") or []
+    intent = str(data.get("intent") or "other").strip().lower()
+    items = [i for i in (data.get("items") or []) if isinstance(i, dict) and (i.get("item") or i.get("item_en"))]
+    data["items"] = items
+    data["edits"] = [e for e in (data.get("edits") or []) if isinstance(e, dict) and e.get("action")]
 
     if pending and intent in ("answer", "other", "greeting") and data.get("answer") is not None:
         ans = parse_answer(pending, str(data["answer"])) or str(data["answer"])
@@ -170,9 +172,15 @@ def handle(phone, kind="text", text=None, media=None, mime=None, media_path=None
                "question": "Yeh sawal main owner ko bhej raha hoon, woh jawab dein ge."}[intent]
         return finish(mid, phone, t0, [say(phone, msg)])
 
+    draft = get_order(state["order_id"]) if state.get("order_id") else None
+    if draft and draft["status"] == "needs_clarification" and (pending or {}).get("type") != "awaiting_owner" \
+            and data["edits"] and (intent == "edit_order" or not items):
+        return finish(mid, phone, t0, edit_draft(phone, cust, state, data["edits"], mid))
     if intent == "edit_order" or (data.get("edits") and not items):
         edits = data.get("edits") or []
-        if edits and not edits_touch_open_order(phone, edits):
+        if not edits:
+            return finish(mid, phone, t0, [say(phone, "Order mein kya tabdeeli karni hai? Saaf bata dein (e.g. 'rice 5 kg kar dein').")])
+        if not edits_touch_open_order(phone, edits):
             # e.g. '12 kg basmati' while an order exists: not a change to it -> treat as a new order
             items = [{**e, "confidence": 0.9} for e in edits if e.get("action") in ("set_quantity", "add") and e.get("item")]
             data["items"] = items
@@ -240,6 +248,11 @@ def raw_to_qty_unit(it):
 def new_order_flow(phone, cust, state, data, mid):
     oid = state.get("order_id")
     order = get_order(oid) if oid else None
+    if order and (state.get("pending") or {}).get("type") == "awaiting_owner":
+        order = None  # that order waits for the owner; start a separate one
+    last = E.last_order(phone)
+    if truthy(data.get("repeat_last_order")) and not last and not data.get("items"):
+        return [say(phone, "Aap ka pichla order hamare record mein nahi mila. Apni list bhej dein please.")]
     if not order or order["status"] != "needs_clarification":
         payment = data.get("payment")
         r = db.run("""INSERT INTO orders (phone, status, payment) VALUES (%s,'needs_clarification',%s) RETURNING id""",
@@ -248,11 +261,11 @@ def new_order_flow(phone, cust, state, data, mid):
         lines, state = [], {"order_id": oid, "flags": {}}
     else:
         lines = order["lines"]
+    before = len(lines)
     state.setdefault("flags", {})
     if data.get("payment"):
         db.run("UPDATE orders SET payment=%s WHERE id=%s", (data["payment"], oid))
 
-    last = E.last_order(phone)
     if truthy(data.get("repeat_last_order")) and last:
         for l in last["lines"]:
             if l.get("removed"):
@@ -281,9 +294,21 @@ def new_order_flow(phone, cust, state, data, mid):
         if m["status"] == "none":
             unknown.append(it.get("item"))
             continue
-        lines.append(draft_line(it, m["sku"], qty, unit, candidates=m["candidates"] if m["status"] == "ambiguous" else None,
-                                match_reason=m["reason"]))
+        dl = draft_line(it, m["sku"], qty, unit, candidates=m["candidates"] if m["status"] == "ambiguous" else None,
+                        match_reason=m["reason"])
+        dl["brand_missing"] = m.get("brand_missing")
+        lines.append(dl)
 
+    # duplicate inside the open draft (same items re-sent while we are still asking questions)
+    new_lines = lines[before:]
+    if before and new_lines:
+        old_sig = {(l.get("sku") or "?", l.get("qty_in"), l.get("unit_in")) for l in lines[:before] if not l.get("removed")}
+        if all((l.get("sku") or "?", l.get("qty_in"), l.get("unit_in")) in old_sig for l in new_lines):
+            trace(mid, phone, "risk: duplicate", {"flag": "DUPLICATE_ORDER", "same_as_order": oid, "in_draft": True})
+            decision("duplicate", phone, oid, f"Same items sent again while order #{oid} is open — not added twice.", {})
+            pend = (state.get("pending") or {}).get("question")
+            return [say(phone, "⚠️ Yeh items pehle se is order mein hain — dobara nahi daale." +
+                        (f"\n{pend}" if pend else ""), oid)]
     # duplicate by content (same items as an order of this phone in the window)
     sigset = sorted((l.get("sku") or "?", l.get("qty_in")) for l in lines)
     recent = db.q("""SELECT id, lines FROM orders WHERE phone=%s AND id<>%s AND status<>'cancelled'
@@ -296,18 +321,29 @@ def new_order_flow(phone, cust, state, data, mid):
             decision("duplicate", phone, o["id"], f"Duplicate of order #{o['id']} within 2 minutes — not created twice.", {})
             return [say(phone, f"⚠️ Yeh order #{o['id']} jaisa hi hai jo abhi aaya tha — dobara nahi banaya.", o["id"])]
 
-    save_draft(oid, lines)
     replies = []
     if unknown:
         replies.append(say(phone, "Yeh cheezein hamare paas nahi hain: " + ", ".join(u for u in unknown if u) + ".", oid))
+    if not any(not l.get("removed") for l in lines):
+        db.run("UPDATE orders SET status='cancelled' WHERE id=%s", (oid,))
+        set_state(phone, {})
+        return replies or [say(phone, "Order samajh nahi aaya. Item aur miqdaar likh kar bhej dein (e.g. '2 kg cheeni').")]
+    save_draft(oid, lines)
     state["order_id"] = oid
     return replies + advance(phone, cust, state, mid)
+
+
+def _conf(v):
+    try:
+        return max(0.0, min(1.0, float(v)))
+    except (TypeError, ValueError):
+        return {"high": 0.9, "medium": 0.6, "low": 0.3}.get(str(v).lower(), 0.5)
 
 
 def draft_line(it, sku, qty, unit, from_last=False, candidates=None, sell_as=None, pieces=None,
                last_group=False, match_reason=None):
     return {"id": hashlib.md5(f"{sku}{time.time_ns()}".encode()).hexdigest()[:8], "raw_item": it.get("item"),
-            "brand": it.get("brand"), "confidence": float(it.get("confidence") or 0), "sku": sku,
+            "brand": it.get("brand"), "confidence": _conf(it.get("confidence")), "sku": sku,
             "candidates": candidates, "qty_in": qty, "unit_in": unit, "from_last": from_last,
             "last_group": last_group, "sell_as_in": sell_as, "pieces_in": pieces, "flags": [],
             "match_reason": match_reason}
@@ -317,6 +353,16 @@ def draft_line(it, sku, qty, unit, from_last=False, candidates=None, sell_as=Non
 def price_drafts(lines, cust):
     """Convert draft lines to priced lines where possible. Returns first issue or None."""
     prods = {p["sku"]: p for p in E.products()}
+    live = [l for l in lines if not l.get("removed")]
+    for i, a in enumerate(live):  # unit/quantity conflict: same item twice in one order ('2 anday' vs '2 dozen anday')
+        for b in live[i + 1:]:
+            if a.get("sku") and a.get("sku") == b.get("sku") and "pair_ok" not in a["flags"] + b["flags"]:
+                da = f"{E.fmt_qty(a['qty_in']) if a.get('qty_in') is not None else '?'} {a.get('unit_in') or a.get('raw_item') or ''}".strip()
+                db_ = f"{E.fmt_qty(b['qty_in']) if b.get('qty_in') is not None else '?'} {b.get('unit_in') or b.get('raw_item') or ''}".strip()
+                nm = prods[a["sku"]]["name"]
+                return {"type": "pair_conflict", "line": a["id"], "other": b["id"],
+                        "question": f"{nm} do dafa aaya hai: '{da}' aur '{db_}'. "
+                                    f"Kaunsa sahi hai?\n1) {da}  2) {db_}  3) dono"}
     for l in lines:
         if l.get("removed"):
             continue
@@ -324,16 +370,20 @@ def price_drafts(lines, cust):
             opts = [prods[s] for s in l["candidates"]]
             q = l.get("qty_in") or 1
             listing = "\n".join(f"{i + 1}) {p['name']} — {rs(E.price_line(p, q)[0])}/{p['unit']}" for i, p in enumerate(opts))
+            pre = f"'{l['brand_missing']}' hamare paas nahi hai. " if l.get("brand_missing") else ""
             return {"type": "choose", "line": l["id"], "options": [p["sku"] for p in opts],
-                    "question": f"'{l['raw_item']}' kaunsa chahiye?\n{listing}\nNumber bata dein."}
+                    "question": f"{pre}'{l['raw_item']}' kaunsa chahiye?\n{listing}\nNumber bata dein (ya 'nahi')."}
         p = prods.get(l["sku"])
         if l.get("sell_as_in") == "piece":
             conv = (l["pieces_in"] / RULES["dozen_size"], "piece", l["pieces_in"])
         else:
-            if l.get("qty_in") is None:
+            if l.get("qty_in") is None or l["qty_in"] <= 0:
                 return {"type": "ask_qty", "line": l["id"],
                         "question": f"{p['name']} kitna chahiye? ({p['unit']} mein bata dein)"}
-            conv = E.to_catalog_unit(p, l["qty_in"], l.get("unit_in"))
+            unit_in = l.get("unit_in")
+            if unit_in is None and p["unit"] == "pack" and not p.get("piece_price") and l["qty_in"] == int(l["qty_in"]):
+                unit_in = "pack"  # only one way to sell it: '1 doodh' = 1 pack, no money ambiguity
+            conv = E.to_catalog_unit(p, l["qty_in"], unit_in)
             if conv is None:
                 n = E.fmt_qty(l["qty_in"])
                 if p.get("piece_price") and l.get("unit_in") in (None, "piece"):
@@ -346,15 +396,22 @@ def price_drafts(lines, cust):
                         "question": f"{p['name']}: '{n} {l.get('unit_in') or ''}'".strip() +
                                     f" — kya {n} {p['unit']} chahiye? (Hum {p['unit']} mein bechte hain)"}
         qty, sell_as, pieces = conv
+        if sell_as == "unit" and p["unit"] == "pack" and abs(qty - round(qty)) > 1e-9:
+            return {"type": "ask_qty", "line": l["id"],
+                    "question": f"{p['name']} poore pack mein aata hai — {E.fmt_qty(qty)} nahi ho sakta. Kitne pack chahiye?"}
+        if sell_as == "piece" and abs(pieces - round(pieces)) > 1e-9:
+            return {"type": "ask_qty", "line": l["id"], "question": f"{p['name']} kitne adad chahiye?"}
         l.update(qty=round(qty, 4), unit=p["unit"], sell_as=sell_as, pieces=pieces, name=p["name"])
         E.reprice(l, p)
         if l.get("from_last") and "last_ok" not in l["flags"] and not l.get("last_group"):
             return {"type": "confirm_last", "line": l["id"],
                     "question": f"Pichli baar: {l['display']} {p['name']}. Wohi same?"}
-        sug = E.sanity(p, qty, cust)
+        s_unit, s_qty = ("piece", pieces) if sell_as == "piece" else (p["unit"], qty)
+        sug = E.sanity(s_unit, s_qty, cust)
         if sug is not None and "sanity_ok" not in l["flags"]:
-            return {"type": "sanity", "line": l["id"], "suggest": sug,
-                    "question": f"Yeh {E.fmt_qty(qty)} {p['unit']} {p['name']} hai — kya aap ka matlab {E.fmt_qty(sug)} {p['unit']} tha?"}
+            word = "adad" if s_unit == "piece" else s_unit
+            return {"type": "sanity", "line": l["id"], "suggest": sug, "suggest_unit": s_unit,
+                    "question": f"Yeh {E.fmt_qty(s_qty)} {word} {p['name']} hai — kya aap ka matlab {E.fmt_qty(sug)} {word} tha?"}
         if p["stock"] < qty:
             subs = E.substitutes(p, qty)
             if subs:
@@ -420,8 +477,10 @@ def parse_answer(pending, text):
     yn = yes_no(text)
     num = first_number(text)
     if t == "choose":
-        if num is not None and 1 <= num <= len(pending["options"]):
+        if num is not None and 1 <= num <= len(pending["options"]) and num == int(num):
             return {"choice": int(num) - 1}
+        if yn == "no":
+            return {"yn": "no"}
         low = text.lower()
         for i, sku in enumerate(pending["options"]):
             p = E.product(sku)
@@ -434,9 +493,17 @@ def parse_answer(pending, text):
             return {"unit": pending["options"][-1]}
         if toks & {"adad", "piece", "pieces", "anday", "anda", "eggs", "egg"} or (num == 1 and len(pending["options"]) == 2):
             return {"unit": "piece"}
-        if yn == "yes":
+        if yn == "yes" and len(pending["options"]) == 1:
             return {"unit": pending["options"][-1]}
         return None
+    if t == "pair_conflict":
+        if num in (1, 2, 3):
+            return {"pick": int(num)}
+        if set(tokens(text)) & {"dono", "both"}:
+            return {"pick": 3}
+        return None
+    if t == "choose" and yn == "no":
+        return {"yn": "no"}
     if t in ("ask_qty",):
         return {"qty": num} if num is not None else None
     if t == "sanity" and num is not None and yn != "yes":
@@ -489,12 +556,30 @@ def resolve(phone, cust, state, pending, ans, mid):
         return [say(phone, pending["question"], oid)]
     elif l is None:
         return [say(phone, pending["question"], oid)]
+    elif t == "pair_conflict" and ans.get("pick"):
+        other = find_line(lines, pending["other"])
+        if ans["pick"] == 1:
+            other["removed"] = True
+        elif ans["pick"] == 2:
+            l["removed"] = True
+        else:
+            l["flags"].append("pair_ok"); other["flags"].append("pair_ok")
+    elif t == "choose" and yn == "no":
+        l["removed"] = True
+        note.append("Theek hai, yeh item nahi dala.")
     elif t == "choose" and "choice" in ans:
         l["sku"] = pending["options"][ans["choice"]]
         l["candidates"] = None
         l["match_reason"] = "customer chose"
     elif t == "ask_qty" and ans.get("qty") is not None:
-        l["qty_in"] = ans["qty"]
+        if ans["qty"] <= 0:
+            l["removed"] = True
+        else:
+            l["qty_in"] = ans["qty"]
+            if l.get("sell_as") == "piece" or l.get("sell_as_in") == "piece":
+                l["unit_in"], l["sell_as_in"] = "piece", None
+            elif l.get("unit_in") not in (None, "piece"):
+                l["unit_in"] = E.product(l["sku"])["unit"]
     elif t == "unit_conflict" and ans.get("unit"):
         l["unit_in"] = ans["unit"]
     elif t == "confirm_last":
@@ -510,11 +595,13 @@ def resolve(phone, cust, state, pending, ans, mid):
             l["qty_in"] = ans["qty"]
             l["sell_as_in"] = None
             l["flags"].append("sanity_ok")
-            if E.sanity(E.product(l["sku"]), ans["qty"], cust):
+            if pending.get("suggest_unit") == "piece":
+                l["unit_in"], l["pieces_in"] = "piece", None
+            if E.sanity(pending.get("suggest_unit") or E.product(l["sku"])["unit"], ans["qty"], cust):
                 decision("quantity_review", phone, oid, f"Customer confirmed large quantity {E.fmt_qty(ans['qty'])} of {l['sku']}", {})
         elif yn == "yes":
             l["qty_in"] = pending["suggest"]
-            l["unit_in"] = E.product(l["sku"])["unit"]
+            l["unit_in"] = pending.get("suggest_unit") or E.product(l["sku"])["unit"]
             l["sell_as_in"] = None
             l["flags"].append("sanity_ok")
         elif yn == "no":
@@ -581,17 +668,17 @@ def confirm(phone, cust, state, mid, owner_approved=False):
         thr = RULES["new_customer_credit_threshold"]
         if cust["is_new"] and total >= thr:
             return credit_request(phone, cust, total, oid, mid, f"order #{oid}")
-        if cust["credit_limit"] > 0 and cust["balance"] + total > cust["credit_limit"]:
+        if cust["balance"] + total > cust["credit_limit"]:
             trace(mid, phone, "risk: credit limit", {"flag": "CREDIT_LIMIT", "balance": cust["balance"], "order": total,
                                                     "limit": cust["credit_limit"]})
             decision("credit_limit", phone, oid,
-                     f"{cust['name'] or phone}: balance {rs(cust['balance'])} + order {rs(total)} exceeds limit {rs(cust['credit_limit'])}",
+                     (f"{cust['name'] or phone}: balance {rs(cust['balance'])} + order {rs(total)} exceeds limit {rs(cust['credit_limit'])}"
+                      if cust["credit_limit"] > 0 else f"{cust['name'] or phone} has no credit account but asks {rs(total)} on credit"),
                      {"total": total})
             ask(phone, state, {"type": "awaiting_owner", "question": "Owner approval pending"})
-            return [say(phone, f"Aap ki khata limit ({rs(cust['credit_limit'])}) se order zyada ho raha hai. "
-                               "Owner se approval le kar confirm karte hain.", oid)]
-        if cust["credit_limit"] <= 0 and not cust["is_new"]:
-            pay = "cash"
+            msg = (f"Aap ki khata limit ({rs(cust['credit_limit'])}) se order zyada ho raha hai. "
+                   if cust["credit_limit"] > 0 else "Aap ka udhaar khata abhi nahi khula. ")
+            return [say(phone, msg + "Owner se approval le kar confirm karte hain.", oid)]
     clean = [{k: v for k, v in l.items() if k not in ("flags", "candidates", "qty_in", "unit_in", "sell_as_in",
                                                        "pieces_in", "last_group")} for l in live]
     for l in clean:
@@ -643,6 +730,54 @@ def whatsapp_text(oid, highlight=False):
 
 # ================================================================ post-confirmation edits
 
+def edit_draft(phone, cust, state, edits, mid):
+    """Customer changes an order while we are still clarifying it (not yet confirmed)."""
+    oid = state["order_id"]
+    lines = get_order(oid)["lines"]
+    done = []
+    for e in edits:
+        a = e.get("action")
+        if a == "cancel_order":
+            db.run("UPDATE orders SET status='cancelled' WHERE id=%s", (oid,))
+            set_state(phone, {})
+            return [say(phone, "Theek hai, order cancel kar diya.", oid)]
+        if a == "change_delivery":
+            db.run("UPDATE orders SET delivery=%s WHERE id=%s", (e.get("delivery") or "tomorrow", oid))
+            done.append("delivery"); continue
+        m = E.match(e.get("item"), e.get("item_en"), None, phone)
+        tgt = next((l for l in lines if not l.get("removed") and l.get("sku") in set(m["candidates"] or [])), None)
+        qty, unit = raw_to_qty_unit(e)
+        if a == "remove" or (a == "set_quantity" and qty is not None and qty <= 0):
+            if tgt:
+                tgt["removed"] = True; done.append(f"removed {tgt.get('raw_item')}")
+        elif a in ("set_quantity", "add") and tgt and qty:
+            tgt.update(qty_in=qty + (tgt["qty_in"] or 0 if a == "add" else 0), unit_in=unit or tgt.get("unit_in"),
+                       sell_as_in=None, pieces_in=None)
+            tgt["flags"] = [f for f in tgt["flags"] if f != "sanity_ok"]
+            done.append(f"{tgt.get('raw_item')} → {E.fmt_qty(tgt['qty_in'])}")
+        elif a == "add" and m["status"] != "none":
+            lines.append(draft_line(e, m["sku"], qty, unit,
+                                    candidates=m["candidates"] if m["status"] == "ambiguous" else None))
+            done.append(f"added {e.get('item')}")
+    trace(mid, phone, "edit applied to open draft", {"order_id": oid, "changes": done})
+    save_draft(oid, lines)
+    state.pop("pending", None)
+    out = [] if done else [say(phone, "Yeh tabdeeli order mein nahi mili.", oid)]
+    return out + advance(phone, cust, state, mid)
+
+
+def cancel_confirmed(oid, mid=None):
+    o = get_order(oid)
+    with db.conn() as c:
+        if o["stock_applied"]:
+            E.apply_stock(c, oid, o["lines"], -1, f"order #{oid} cancelled")
+        E.ledger_entry(c, o["phone"], oid, "cancel", o["payment"], -float(o["total"]), "order cancelled")
+        c.execute("UPDATE orders SET status='cancelled', updated_at=now() WHERE id=%s", (oid,))
+    if mid:
+        trace(mid, o["phone"], "order cancelled (code: stock restored, ledger reversed)", {"order_id": oid})
+    return [say(o["phone"], f"❌ Order #{oid} cancel kar diya gaya. Stock aur khata wapas theek kar diye.", oid)]
+
+
 def edit_flow(phone, cust, edits, mid):
     o = db.one("SELECT * FROM orders WHERE phone=%s AND status IN ('new','packed','delivered') AND history=false "
                "ORDER BY id DESC LIMIT 1", (phone,))
@@ -655,6 +790,8 @@ def edit_flow(phone, cust, edits, mid):
                  {"edits": edits})
         return [say(phone, f"Aap ka order #{o['id']} pack ho chuka hai, is liye khud se change nahi kiya. "
                            "Owner ko bata diya hai — woh confirm karein ge.", o["id"])]
+    if any(e.get("action") == "cancel_order" for e in edits):
+        return cancel_confirmed(o["id"], mid)
     return apply_edits(o["id"], edits, mid)
 
 
@@ -665,7 +802,7 @@ def edits_touch_open_order(phone, edits):
         return False
     skus = {l["sku"] for l in o["lines"] if not l.get("removed")}
     for e in edits:
-        if e.get("action") in ("change_delivery", "remove"):
+        if e.get("action") in ("change_delivery", "remove", "cancel_order"):
             return True
         m = E.match(e.get("item"), e.get("item_en"), None, phone)
         if m["status"] == "ok" and m["sku"] in skus:
@@ -702,6 +839,8 @@ def apply_edits(oid, edits, mid=None):
         m = E.match(e.get("item"), e.get("item_en"), None, phone)
         cands = set(m["candidates"] or [])
         tgt = next((l for l in lines if l["sku"] in cands and not l.get("removed")), None)
+        if a == "set_quantity" and (E.parse_quantity(e.get("quantity_raw"), e.get("quantity")) or 0) <= 0 and tgt:
+            a = "remove"
         if a == "remove":
             if not tgt:
                 problems.append(f"'{e.get('item')}' order mein nahi mila"); continue
@@ -779,7 +918,9 @@ def owner_resolve(did, action, note=None):
                 db.run("UPDATE customers SET credit_limit=GREATEST(credit_limit,%s) WHERE phone=%s",
                        (d["payload"].get("amount", 0), phone))
     elif kind == "packed_edit":
-        if action == "approve":
+        if action == "approve" and any(e.get("action") == "cancel_order" for e in d["payload"]["edits"]):
+            msgs = cancel_confirmed(oid)
+        elif action == "approve":
             msgs = apply_edits(oid, d["payload"]["edits"])
         else:
             msgs = [say(phone, f"Order #{oid} pack ho chuka hai, is liye tabdeeli mumkin nahi. Maazrat.", oid)]

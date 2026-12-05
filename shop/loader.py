@@ -45,7 +45,11 @@ def load_catalog(text):
                 continue
             bmin, bprice, pprice = parse_bulk_rule(_col(r, "bulk"))
             aliases = [a.strip().lower() for a in re.split(r"[,;/]", _col(r, "alias")) if a.strip()]
-            unit = _col(r, "unit").lower().rstrip("s") or "pack"
+            from .engine import norm_unit
+            raw_unit = _col(r, "unit").lower().strip()
+            unit = norm_unit(raw_unit) or raw_unit.rstrip("s") or "pack"
+            if unit == "g":
+                unit = "kg"
             c.execute("""INSERT INTO products (sku,name,aliases,unit,price,bulk_rule,bulk_min,bulk_price,piece_price,stock,updated_at)
                          VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,now())
                          ON CONFLICT (sku) DO UPDATE SET name=EXCLUDED.name, aliases=EXCLUDED.aliases, unit=EXCLUDED.unit,
@@ -68,8 +72,55 @@ def load_daily_prices(text):
     return n
 
 
+def _get(d, *names, default=None):
+    low = {re.sub(r"[^a-z]", "", str(k).lower()): v for k, v in d.items()}
+    for n in names:
+        v = low.get(re.sub(r"[^a-z]", "", n.lower()))
+        if v not in (None, ""):
+            return v
+    return default
+
+
+def _resolve_sku(c, it):
+    sku = _get(it, "sku")
+    if sku and c.execute("SELECT 1 FROM products WHERE sku=%s", (sku,)).fetchone():
+        return sku
+    name = str(_get(it, "item", "name", "sku", default="")).lower()
+    best, score = None, 0
+    from rapidfuzz import fuzz
+    for p in c.execute("SELECT sku, name, aliases FROM products").fetchall():
+        s = max([fuzz.token_set_ratio(name, p["name"].lower())] + [fuzz.ratio(name, a) for a in p["aliases"]])
+        if s > score:
+            best, score = p["sku"], s
+    return best if score >= 70 else None
+
+
 def load_customers(text):
-    data = json.loads(text)
+    text = text.strip()
+    if text.startswith("[") or text.startswith("{"):
+        data = json.loads(text)
+        if isinstance(data, dict):
+            data = data.get("customers") or list(data.values())
+    else:  # CSV: Name, Phone, Type, Credit Limit, Balance
+        data = list(csv.DictReader(io.StringIO(text)))
+    norm = []
+    for cu in data:
+        orders = _get(cu, "orders", "past_orders", "history", default=[]) or []
+        if isinstance(orders, dict):
+            orders = [orders]
+        lo = _get(cu, "last_order")
+        if lo:
+            orders = orders + ([lo] if isinstance(lo, dict) else [{"items": lo}])
+        norm.append({"name": _get(cu, "name", "customer"), "phone": str(_get(cu, "phone", "number", "mobile", default="")),
+                     "type": str(_get(cu, "type", "customer_type", default="household")).lower().split()[0],
+                     "credit_limit": _num(_get(cu, "credit_limit", "creditlimit", "limit", default=0)) or 0,
+                     "balance": _num(_get(cu, "balance", "current_balance", "credit_balance", default=0)) or 0,
+                     "orders": [{"days_ago": int(_num(_get(o, "days_ago", default=0)) or 0),
+                                 "items": [{"sku": i.get("sku"), "item": _get(i, "item", "name"),
+                                            "quantity": _num(_get(i, "quantity", "qty", default=1)) or 1}
+                                           for i in (_get(o, "items", default=[]) or []) if isinstance(i, dict)]}
+                                for o in orders if isinstance(o, dict)]})
+    data = norm
     now = datetime.now(timezone.utc)
     with db.conn() as c:
         for cu in data:
@@ -86,12 +137,16 @@ def load_customers(text):
                 lines = []
                 total = 0
                 for it in o["items"]:
+                    it["sku"] = _resolve_sku(c, it)
+                    if not it["sku"]:
+                        continue
                     p = c.execute("SELECT * FROM products WHERE sku=%s", (it["sku"],)).fetchone()
                     price = float(p["price"]) if p else 0
                     amt = price * it["quantity"]
                     total += amt
                     lines.append({"sku": it["sku"], "name": p["name"] if p else it["sku"], "qty": it["quantity"],
-                                  "unit": p["unit"] if p else "", "unit_price": price, "amount": amt})
+                                  "unit": p["unit"] if p else "", "unit_price": price, "amount": amt,
+                                  "display": f"{it['quantity']:g} {p['unit'] if p else ''}".strip(), "sell_as": "unit"})
                 c.execute("""INSERT INTO orders (phone,status,version,lines,total,payment,history,created_at,updated_at)
                              VALUES (%s,'delivered',1,%s,%s,'credit',true,%s,%s)""",
                           (phone, db.J(lines), total, when, when))

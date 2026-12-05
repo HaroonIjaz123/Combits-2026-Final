@@ -24,7 +24,7 @@ SCHEMA_HINT = {
         "confidence": "0..1 how sure you are about this line"
     }],
     "edits": [{
-        "action": "remove | set_quantity | add | change_delivery",
+        "action": "remove | set_quantity | add | change_delivery | cancel_order",
         "item": "item word (null for change_delivery)", "item_en": "English generic name or null",
         "quantity": "number or null", "quantity_raw": "words or null", "unit": "unit or null",
         "delivery": "today | tomorrow | YYYY-MM-DD | null"
@@ -47,6 +47,9 @@ A message that just lists items to buy is a NEW order (intent=new_order, put the
 order exists; use edit_order only when they clearly change that existing order (remove / make it X / instead / also add to my order).
 Complaints about quality/delivery -> complaint. Disputes about a price or bill amount -> price_dispute. General questions not about placing/editing an order -> question.
 
+If a voice note has no clear speech, or a photo has no readable shopping list, return items [] and intent "other"
+with transcript "" - NEVER guess items. Item words not in the shop list must still be returned as said (do not map
+them to a shop item).
 Shop item words (for spelling help only): {vocab}
 Conversation context: {context}
 
