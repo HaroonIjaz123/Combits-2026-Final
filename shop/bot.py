@@ -487,6 +487,14 @@ def parse_answer(pending, text):
             if p and any(a in low for a in [w for w in p["name"].lower().split() if len(w) > 3] + p["aliases"]):
                 return {"choice": i}
         return None
+    if t == "edit_target":
+        options = pending.get("options", [])
+        if num is not None and 1 <= num <= len(options) and num == int(num):
+            return {"choice": int(num) - 1}
+        low = text.casefold()
+        matches = [i for i, option in enumerate(options)
+                   if option.get("name") and option["name"].casefold() in low]
+        return {"choice": matches[0]} if len(matches) == 1 else None
     if t == "unit_conflict":
         toks = set(tokens(text))
         if toks & {"dozen", "darjan", "darjen"} or (num == 2 and len(pending["options"]) == 2):
@@ -526,6 +534,26 @@ def resolve(phone, cust, state, pending, ans, mid):
     if not order:
         set_state(phone, {})
         return [say(phone, "Theek hai.")]
+    if t == "edit_target":
+        choice = ans.get("choice") if isinstance(ans, dict) else None
+        options = pending.get("options", [])
+        if choice is None or not 0 <= choice < len(options):
+            return [say(phone, pending["question"], oid)]
+        if order["version"] != pending.get("order_version"):
+            set_state(phone, {})
+            return [say(phone, "Order update ho chuka hai. Apni tabdeeli dobara bhej dein.", oid)]
+        selected = options[choice]
+        if not any(line.get("id") == selected["line_id"] and not line.get("removed")
+                   for line in order["lines"]):
+            set_state(phone, {})
+            return [say(phone, "Woh order line ab maujood nahi. Apni tabdeeli dobara bhej dein.", oid)]
+        edits = copy.deepcopy(pending["edits"])
+        edits[pending["edit_index"]]["_target_line_id"] = selected["line_id"]
+        set_state(phone, {})
+        if not pending.get("owner_approved") and order["status"] in ("packed", "delivered"):
+            return request_packed_edit(phone, order, edits, mid)
+        return apply_edits(oid, edits, mid, owner_approved=pending.get("owner_approved", False),
+                           expected_version=pending["order_version"])
     lines = order["lines"]
     l = find_line(lines, pending.get("line")) if pending.get("line") else None
     yn = ans.get("yn")
@@ -785,16 +813,22 @@ def edit_flow(phone, cust, edits, mid):
                "ORDER BY id DESC LIMIT 1", (phone,))
     if not o:
         return [say(phone, "Koi confirmed order nahi mila jis mein tabdeeli karni ho.")]
-    desc = "; ".join(describe_edit(e) for e in edits)
     if o["status"] in ("packed", "delivered"):
-        trace(mid, phone, "risk: edit after packed", {"flag": "EDIT_ON_PACKED_ORDER", "order_id": o["id"], "edits": edits})
-        decision("packed_edit", phone, o["id"], f"Order #{o['id']} is already {o['status']} — customer asks: {desc}",
-                 {"edits": edits})
-        return [say(phone, f"Aap ka order #{o['id']} pack ho chuka hai, is liye khud se change nahi kiya. "
-                           "Owner ko bata diya hai — woh confirm karein ge.", o["id"])]
+        return request_packed_edit(phone, o, edits, mid)
     if any(e.get("action") == "cancel_order" for e in edits):
         return cancel_confirmed(o["id"], mid)
     return apply_edits(o["id"], edits, mid)
+
+
+def request_packed_edit(phone, order, edits, mid):
+    desc = "; ".join(describe_edit(e) for e in edits)
+    trace(mid, phone, "risk: edit after packed", {"flag": "EDIT_ON_PACKED_ORDER",
+                                                   "order_id": order["id"], "edits": edits})
+    decision("packed_edit", phone, order["id"],
+             f"Order #{order['id']} is already {order['status']} — customer asks: {desc}",
+             {"edits": edits, "version": order["version"]})
+    return [say(phone, f"Aap ka order #{order['id']} pack ho chuka hai, is liye khud se change nahi kiya. "
+                       "Owner ko bata diya hai — woh confirm karein ge.", order["id"])]
 
 
 def edits_touch_open_order(phone, edits):
@@ -807,7 +841,7 @@ def edits_touch_open_order(phone, edits):
         if e.get("action") in ("change_delivery", "remove", "cancel_order"):
             return True
         m = E.match(e.get("item"), e.get("item_en"), None, phone)
-        if m["status"] == "ok" and m["sku"] in skus:
+        if set(m["candidates"] or []) & skus:
             return True
         if e.get("action") == "add" and m["status"] != "none":
             return True
@@ -821,9 +855,11 @@ def describe_edit(e):
     return f"{a} {e.get('quantity_raw') or e.get('quantity') or ''} {e.get('unit') or ''} {e.get('item') or ''}".replace("  ", " ").strip()
 
 
-def apply_edits(oid, edits, mid=None):
+def apply_edits(oid, edits, mid=None, owner_approved=False, expected_version=None):
     o = get_order(oid)
     phone = o["phone"]
+    if expected_version is not None and o["version"] != expected_version:
+        return [say(phone, "Order update ho chuka hai. Apni tabdeeli dobara bhej dein.", oid)]
     old_lines = [l for l in o["lines"] if not l.get("removed")]
     lines = copy.deepcopy(old_lines)
     for l in lines:
@@ -832,7 +868,7 @@ def apply_edits(oid, edits, mid=None):
     delivery = o["delivery"]
     changes, problems = [], []
     prods = {p["sku"]: p for p in E.products()}
-    for e in edits:
+    for edit_index, e in enumerate(edits):
         a = e.get("action")
         if a == "change_delivery":
             delivery = e.get("delivery") or "tomorrow"
@@ -840,7 +876,28 @@ def apply_edits(oid, edits, mid=None):
             continue
         m = E.match(e.get("item"), e.get("item_en"), None, phone)
         cands = set(m["candidates"] or [])
-        tgt = next((l for l in lines if l["sku"] in cands and not l.get("removed")), None)
+        if e.get("_target_line_id"):
+            tgt = next((l for l in lines if l["id"] == e["_target_line_id"]), None)
+        else:
+            matches = [l for l in lines if l["sku"] in cands and not l.get("removed")]
+            if len(matches) > 1:
+                options = [{"line_id": l["id"], "name": l["name"], "display": l["display"]}
+                           for l in matches]
+                question = "Order mein yeh item ek se zyada hai. Kis wali mein tabdeeli karni hai? Number reply karein:\n"
+                question += "\n".join(f"{i}. {item['name']} — {item['display']}"
+                                      for i, item in enumerate(options, 1))
+                state = get_state(phone) or {}
+                state["order_id"] = oid
+                return ask(phone, state, {
+                    "type": "edit_target",
+                    "question": question,
+                    "options": options,
+                    "edits": copy.deepcopy(edits),
+                    "edit_index": edit_index,
+                    "order_version": o["version"],
+                    "owner_approved": owner_approved,
+                }, mid)
+            tgt = matches[0] if matches else None
         if a == "set_quantity" and (E.parse_quantity(e.get("quantity_raw"), e.get("quantity")) or 0) <= 0 and tgt:
             a = "remove"
         if a == "remove":
@@ -878,15 +935,50 @@ def apply_edits(oid, edits, mid=None):
         return [say(phone, "Koi tabdeeli nahi hui: " + "; ".join(problems or ["edit samajh nahi aaya"]), oid)]
     total = E.order_total(lines)
     ver = o["version"] + 1
+    diff = round(total - float(o["total"]), 2)
+    credit_review = None
+    stale = False
+    packed_status = None
     with db.conn() as c:
-        E.stock_delta(c, oid, old_lines, lines, f"order #{oid} edit v{ver}")
-        diff = round(total - float(o["total"]), 2)
-        if abs(diff) > 0.001:
-            E.ledger_entry(c, phone, oid, "adjustment", o["payment"], diff, f"v{ver} edit")
-        c.execute("""UPDATE orders SET lines=%s, total=%s, version=%s, delivery=%s, updated_at=now() WHERE id=%s""",
-                  (db.J(lines), total, ver, delivery, oid))
-        c.execute("""INSERT INTO order_versions (order_id, version, lines, total, delivery, changes)
-                     VALUES (%s,%s,%s,%s,%s,%s)""", (oid, ver, db.J(lines), total, delivery, db.J(changes)))
+        locked = c.execute("SELECT version,status FROM orders WHERE id=%s FOR UPDATE", (oid,)).fetchone()
+        if not locked or locked["version"] != o["version"]:
+            stale = True
+        elif locked["status"] not in ("new", "packed", "delivered"):
+            stale = True
+        elif locked["status"] in ("packed", "delivered") and not owner_approved:
+            packed_status = locked["status"]
+        else:
+            if o["payment"] == "credit" and diff > 0 and not owner_approved:
+                credit = c.execute("SELECT credit_limit,balance FROM customers WHERE phone=%s FOR UPDATE",
+                                   (phone,)).fetchone()
+                limit = float(credit["credit_limit"] or 0) if credit else 0
+                balance = float(credit["balance"] or 0) if credit else 0
+                new_balance = round(balance + diff, 2)
+                if new_balance > limit:
+                    credit_review = {"balance": balance, "limit": limit, "new_balance": new_balance}
+            if not credit_review:
+                E.stock_delta(c, oid, old_lines, lines, f"order #{oid} edit v{ver}")
+                if abs(diff) > 0.001:
+                    E.ledger_entry(c, phone, oid, "adjustment", o["payment"], diff, f"v{ver} edit")
+                c.execute("""UPDATE orders SET lines=%s, total=%s, version=%s, delivery=%s, updated_at=now() WHERE id=%s""",
+                          (db.J(lines), total, ver, delivery, oid))
+                c.execute("""INSERT INTO order_versions (order_id, version, lines, total, delivery, changes)
+                             VALUES (%s,%s,%s,%s,%s,%s)""",
+                          (oid, ver, db.J(lines), total, delivery, db.J(changes)))
+    if stale:
+        return [say(phone, "Order update ho chuka hai. Apni tabdeeli dobara bhej dein.", oid)]
+    if packed_status:
+        return request_packed_edit(phone, {**o, "status": packed_status}, edits, mid)
+    if credit_review:
+        decision("credit_limit", phone, oid,
+                 f"{phone}: edit adds {rs(diff)}; balance {rs(credit_review['balance'])} would become "
+                 f"{rs(credit_review['new_balance'])}, over the {rs(credit_review['limit'])} credit limit.",
+                 {"operation": "edit", "edits": edits, "version": o["version"]})
+        set_state(phone, {"order_id": oid, "pending": {
+            "type": "awaiting_owner", "question": "Your order edit is awaiting owner approval."
+        }})
+        return [say(phone, "Is tabdeeli se aap ki khata limit paar ho jayegi. Owner se approval ke liye bhej diya hai. "
+                           "Approval tak bill aur stock pehle jaise rahenge.", oid)]
     if mid:
         trace(mid, phone, "edit applied (affected lines only)", {"order_id": oid, "version": ver, "changes": changes,
                                                                   "problems": problems, "new_total": total})
@@ -903,9 +995,22 @@ def owner_resolve(did, action, note=None):
     if not d or d["status"] != "open":
         return {"ok": False, "error": "not open"}
     phone, oid, kind = d["phone"], d["order_id"], d["kind"]
+    payload = d.get("payload") or {}
     msgs = []
     if kind in ("new_credit", "credit_limit"):
-        if oid:
+        if kind == "credit_limit" and payload.get("operation") == "edit":
+            current = get_order(oid)
+            if action == "approve" and current and current["version"] == payload.get("version"):
+                set_state(phone, {})
+                msgs = apply_edits(oid, payload["edits"], owner_approved=True,
+                                   expected_version=payload["version"])
+            elif action == "approve":
+                set_state(phone, {})
+                msgs = [say(phone, "Order update ho chuka hai. Tabdeeli dobara bhej dein.", oid)]
+            else:
+                set_state(phone, {})
+                msgs = [say(phone, "Owner ne tabdeeli approve nahi ki. Aap ka pehle wala order bilkul unchanged hai.", oid)]
+        elif oid:
             st = get_state(phone)
             st["order_id"] = oid
             if action == "approve":
@@ -919,12 +1024,17 @@ def owner_resolve(did, action, note=None):
                     else "Maazrat, owner ne yeh udhaar request approve nahi ki.")]
             if action == "approve":
                 db.run("UPDATE customers SET credit_limit=GREATEST(credit_limit,%s) WHERE phone=%s",
-                       (d["payload"].get("amount", 0), phone))
+                       (payload.get("amount", 0), phone))
     elif kind == "packed_edit":
-        if action == "approve" and any(e.get("action") == "cancel_order" for e in d["payload"]["edits"]):
+        current = get_order(oid)
+        if action == "approve" and payload.get("version") is not None \
+                and (not current or current["version"] != payload["version"]):
+            msgs = [say(phone, "Order update ho chuka hai. Tabdeeli dobara bhej dein.", oid)]
+        elif action == "approve" and any(e.get("action") == "cancel_order" for e in payload["edits"]):
             msgs = cancel_confirmed(oid)
         elif action == "approve":
-            msgs = apply_edits(oid, d["payload"]["edits"])
+            msgs = apply_edits(oid, payload["edits"], owner_approved=True,
+                               expected_version=payload.get("version"))
         else:
             msgs = [say(phone, f"Order #{oid} pack ho chuka hai, is liye tabdeeli mumkin nahi. Maazrat.", oid)]
     elif kind in ("complaint", "question", "price_dispute"):
