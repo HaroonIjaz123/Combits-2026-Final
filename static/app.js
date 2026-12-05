@@ -32,9 +32,9 @@ async function loadCustomers(keep) {
   const sel = $("#custSel");
   const opts = cs.map(c => `<option value="${esc(c.phone)}">${esc(c.name || "New")} · ${esc(c.phone)}</option>`).join("");
   sel.innerHTML = opts; $("#traceFilter").innerHTML = `<option value="">All customers</option>` + opts;
-  if (keep && cs.some(c => c.phone === keep)) sel.value = keep;
-  phone = sel.value || keep;
-  if (keep && !cs.some(c => c.phone === keep)) { sel.insertAdjacentHTML("beforeend", `<option value="${esc(keep)}">New · ${esc(keep)}</option>`); sel.value = keep; }
+  if (keep && !cs.some(c => c.phone === keep)) sel.insertAdjacentHTML("beforeend", `<option value="${esc(keep)}">New · ${esc(keep)}</option>`);
+  if (keep) sel.value = keep;
+  phone = keep || sel.value;  // a typed new number must stay the active sender
   renderCustInfo(cs.find(c => c.phone === phone));
 }
 function renderCustInfo(c) {

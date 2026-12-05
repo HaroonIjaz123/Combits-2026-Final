@@ -47,3 +47,17 @@ every step → traces table (Trace tab), with real Gemini token counts
 - `shop/engine.py` — all math: units, pricing, stock, credit, risk, ledger.
 - `shop/bot.py` — conversation state machine, edits, owner decisions, learning from corrections.
 - `shop/invoice.py` — PDF invoices (English / Urdu RTL, changed lines highlighted).
+
+## Automated end-to-end test (Selenium)
+
+Drives the real UI in Chrome through the whole judging sequence (voice/photo/units/history, out-of-stock
+substitute, edits before and after packing, risky messages, owner decisions, receipt preview, PDF/CSV exports,
+trace view) and checks every reply. **It resets the data to the sample files first.**
+
+```bash
+.venv/bin/python app.py                                   # terminal 1
+.venv/bin/python tests/e2e_selenium.py --headed           # terminal 2 (omit --headed to run hidden)
+.venv/bin/python tests/e2e_selenium.py --voice note.ogg   # also test a real recorded voice note
+```
+
+Report with screenshots: `tests/output/report.html`; downloaded invoices/CSVs: `tests/output/downloads/`.

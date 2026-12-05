@@ -6,3 +6,5 @@ psycopg-binary==3.3.9
 python-dotenv==1.2.4
 RapidFuzz==3.14.7
 uharfbuzz==0.57.0
+requests==2.34.2
+selenium==4.54.0
