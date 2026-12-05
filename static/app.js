@@ -1,0 +1,277 @@
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const rs = x => "Rs " + Number(x || 0).toLocaleString(undefined, { maximumFractionDigits: 2 });
+const api = (u, o = {}) => fetch(u, o).then(r => r.json());
+const post = (u, body) => api(u, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+function toast(t) { const el = $("#toast"); el.textContent = t; el.classList.add("show"); clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove("show"), 2600); }
+
+let phone = null, view = "chat", lastMsgId = 0, products = [], busy = false;
+
+/* ---------------- 3D tilt on cards ---------------- */
+document.addEventListener("pointermove", e => {
+  document.querySelectorAll(".tilt").forEach(el => {
+    const r = el.getBoundingClientRect();
+    if (e.clientX < r.left - 80 || e.clientX > r.right + 80 || e.clientY < r.top - 80 || e.clientY > r.bottom + 80) { el.style.transform = ""; return; }
+    const x = (e.clientX - r.left) / r.width - .5, y = (e.clientY - r.top) / r.height - .5;
+    const k = el.id === "phone" ? 6 : 8;
+    el.style.transform = `rotateY(${x * k}deg) rotateX(${-y * k}deg) translateZ(0)`;
+  });
+});
+
+/* ---------------- views ---------------- */
+document.querySelectorAll(".tab").forEach(b => b.onclick = () => {
+  document.querySelectorAll(".tab").forEach(x => x.classList.toggle("active", x === b));
+  view = b.dataset.view;
+  document.querySelectorAll(".view").forEach(v => v.classList.toggle("active", v.id === "view-" + view));
+  refresh();
+});
+
+/* ---------------- customers ---------------- */
+async function loadCustomers(keep) {
+  const cs = await api("/api/customers");
+  const sel = $("#custSel");
+  const opts = cs.map(c => `<option value="${esc(c.phone)}">${esc(c.name || "New")} · ${esc(c.phone)}</option>`).join("");
+  sel.innerHTML = opts; $("#traceFilter").innerHTML = `<option value="">All customers</option>` + opts;
+  if (keep && cs.some(c => c.phone === keep)) sel.value = keep;
+  phone = sel.value || keep;
+  if (keep && !cs.some(c => c.phone === keep)) { sel.insertAdjacentHTML("beforeend", `<option value="${esc(keep)}">New · ${esc(keep)}</option>`); sel.value = keep; }
+  renderCustInfo(cs.find(c => c.phone === phone));
+}
+function renderCustInfo(c) {
+  $("#custInfo").innerHTML = c ? `<b>${esc(c.name || "New number")}</b> <span class="pill ${c.is_new ? "needs_clarification" : "new"}">${c.is_new ? "new number" : esc(c.type)}</span>
+    <div class="line"><span>Credit limit</span><b>${rs(c.credit_limit)}</b></div>
+    <div class="line"><span>Khata balance</span><b>${rs(c.balance)}</b></div>
+    <div style="margin-top:8px"><div class="bar" style="width:${c.credit_limit > 0 ? Math.min(100, c.balance / c.credit_limit * 100) : 0}%"></div></div>`
+    : "New number — will be created on first message.";
+}
+$("#custSel").onchange = () => { phone = $("#custSel").value; lastMsgId = 0; $("#chatBody").innerHTML = ""; loadCustomers(phone); refresh(); };
+$("#useNum").onclick = () => { const v = $("#newPhone").value.trim(); if (!v) return; phone = v; lastMsgId = 0; $("#chatBody").innerHTML = ""; loadCustomers(v); refresh(); };
+
+/* ---------------- chat ---------------- */
+function bubble(m) {
+  const t = new Date(m.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  let media = "";
+  if (m.media && m.kind === "photo") media = `<span class="kind">📷 handwritten list</span><img src="${esc(m.media)}">`;
+  if (m.media && m.kind === "voice") media = `<span class="kind">🎤 voice note</span><audio controls src="${esc(m.media)}"></audio>`;
+  let body = esc(m.body || "").replace(/\/invoice\/(\d+)\.pdf/g, (_, id) =>
+    `<a href="/invoice/${id}.pdf?lang=en" target="_blank">Invoice EN</a> · <a href="/invoice/${id}.pdf?lang=ur" target="_blank">رسید اردو</a>`);
+  body = body.replace(/\*(.+?)\*/g, "<b>$1</b>").replace(/~(.+?)~/g, "<s>$1</s>");
+  return `<div class="msg ${m.direction}">${media}${m.kind !== "text" && m.body ? `<span class="kind">transcript:</span>` : ""}${body}<time>${t}</time></div>`;
+}
+async function loadChat() {
+  if (!phone) return;
+  const ms = await api("/api/chat/" + encodeURIComponent(phone));
+  const body = $("#chatBody");
+  const fresh = ms.filter(m => m.id > lastMsgId);
+  if (!fresh.length && lastMsgId) return;
+  if (!lastMsgId) body.innerHTML = "";
+  // re-render media messages whose transcript arrived later
+  fresh.forEach(m => body.insertAdjacentHTML("beforeend", bubble(m)));
+  if (fresh.length) { lastMsgId = Math.max(...ms.map(m => m.id)); body.scrollTop = body.scrollHeight; }
+  const oid = [...ms].reverse().find(m => m.order_id)?.order_id;
+  if (oid) loadCurOrder(oid);
+}
+async function loadCurOrder(oid) {
+  const d = await api("/api/orders/" + oid);
+  if (!d.order) return;
+  const o = d.order;
+  $("#curOrder").innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center"><b>Order #${o.id} ${o.version ? "· v" + o.version : ""}</b><span class="pill ${o.status}">${o.status.replace("_", " ")}</span></div>
+    ${(o.lines || []).map(l => `<div class="line ${l.removed ? "removed" : l.changed ? "changed" : ""}"><span>${esc(l.display || "?")} ${esc(l.name || l.raw_item || "")}${l.prev ? ` <small class="muted">(was ${esc(l.prev.display)})</small>` : ""}</span><b>${l.amount != null ? rs(l.removed ? 0 : l.amount) : "…"}</b></div>`).join("")}
+    <div class="tot"><span>Total</span><span>${rs(o.total)}</span></div>
+    <div class="muted" style="font-size:12px">${esc(o.payment)} · delivery ${esc(o.delivery)}</div>
+    ${o.version ? `<div class="btnrow"><a class="btn sm" target="_blank" href="/invoice/${o.id}.pdf?lang=en&dl=1">⬇ PDF EN</a><a class="btn sm" target="_blank" href="/invoice/${o.id}.pdf?lang=ur&dl=1">⬇ PDF اردو</a></div>` : ""}`;
+}
+function typing(on) {
+  $("#typing").innerHTML = on ? `<span class="dots"><span></span><span></span><span></span></span> processing` : "online";
+  if (on) $("#chatBody").insertAdjacentHTML("beforeend", `<div class="msg out" id="typingBubble"><span class="dots"><span></span><span></span><span></span></span></div>`);
+  else $("#typingBubble")?.remove();
+  $("#chatBody").scrollTop = 1e9;
+}
+async function send(text, file) {
+  if (!phone) { phone = $("#newPhone").value.trim(); if (!phone) return toast("Pick or type a customer number"); }
+  if (busy) return; busy = true;
+  const fd = new FormData(); fd.append("phone", phone);
+  if (text) fd.append("text", text);
+  if (file) fd.append("file", file, file.name || "voice.webm");
+  const local = { id: 0, direction: "in", kind: file ? (file.type.startsWith("audio") ? "voice" : "photo") : "text", body: text || "", created_at: new Date(), media: file ? URL.createObjectURL(file) : null };
+  $("#chatBody").insertAdjacentHTML("beforeend", bubble(local)); typing(true);
+  window.Scene3D.burst(0x5b8cff);
+  try { await fetch("/api/message", { method: "POST", body: fd }); } catch (e) { toast("Send failed"); }
+  typing(false); busy = false;
+  lastMsgId = 0; await loadChat(); loadCustomers(phone);
+  window.Scene3D.burst(0x23d5ab);
+  if (view !== "chat") refresh();
+}
+$("#sendBtn").onclick = () => { const t = $("#msgIn").value.trim(); if (!t) return; $("#msgIn").value = ""; send(t); };
+$("#msgIn").onkeydown = e => { if (e.key === "Enter") $("#sendBtn").click(); };
+$("#fileIn").onchange = e => { const f = e.target.files[0]; if (f) send($("#msgIn").value.trim() || null, f); e.target.value = ""; $("#msgIn").value = ""; };
+
+/* voice recording */
+let rec = null, chunks = [];
+$("#recBtn").onclick = async () => {
+  if (rec && rec.state === "recording") { rec.stop(); return; }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    rec = new MediaRecorder(stream); chunks = [];
+    rec.ondataavailable = e => chunks.push(e.data);
+    rec.onstop = () => { $("#recBtn").classList.remove("on"); stream.getTracks().forEach(t => t.stop());
+      const blob = new Blob(chunks, { type: "audio/webm" }); send(null, new File([blob], "voice.webm", { type: "audio/webm" })); };
+    rec.start(); $("#recBtn").classList.add("on"); toast("Recording… tap 🎤 again to send");
+  } catch (e) { toast("Microphone not available — attach an audio file with 📎"); }
+};
+
+/* practice inputs (read from data file via API) */
+async function loadPractice() {
+  const ps = await api("/api/practice");
+  $("#practice").innerHTML = ps.map((p, i) => `<button class="chip" data-i="${i}"><small>${esc(p.from)}</small>${esc(p.text)}</button>`).join("");
+  document.querySelectorAll("#practice .chip").forEach(b => b.onclick = async () => {
+    const p = ps[b.dataset.i];
+    if (p.from !== phone) { phone = p.from; lastMsgId = 0; $("#chatBody").innerHTML = ""; await loadCustomers(phone); await loadChat(); }
+    send(p.text);
+  });
+}
+
+/* ---------------- dashboard ---------------- */
+let prevKpi = {};
+function countUp(el, to, fmt) {
+  const from = prevKpi[el.id] || 0; prevKpi[el.id] = to; const t0 = performance.now();
+  (function f(t) { const k = Math.min(1, (t - t0) / 700); el.textContent = fmt(from + (to - from) * (1 - Math.pow(1 - k, 3))); if (k < 1) requestAnimationFrame(f); })(t0);
+}
+async function loadBoard() {
+  const d = await api("/api/board");
+  products = d.products;
+  const s = d.summary;
+  const kp = [["k1", "Today's sales", +s.sales, rs, "var(--accent)"], ["k2", "On credit (khata)", +s.credit, rs, "var(--warn)"],
+    ["k3", "Cash", +s.cash, rs, "var(--accent2)"], ["k4", "Orders today", +s.orders, x => Math.round(x), "#b57bff"],
+    ["k5", "LLM tokens (in/out)", +s.tin + +s.tout, x => Math.round(x).toLocaleString(), "#ff7ad9"]];
+  if (!$("#k1")) $("#kpis").innerHTML = kp.map(k => `<div class="kpi glass tilt" style="--c:${k[4]}"><b id="${k[0]}">0</b><span>${k[1]}</span></div>`).join("");
+  kp.forEach(k => countUp($("#" + k[0]), k[2], k[3]));
+
+  document.querySelectorAll(".col").forEach(col => {
+    const list = col.querySelector(".list");
+    const os = d.orders.filter(o => o.status === col.dataset.st);
+    const sig = os.map(o => o.id + ":" + o.version + ":" + o.updated_at).join("|");
+    if (list.dataset.sig === sig) return; list.dataset.sig = sig;
+    list.innerHTML = os.map(o => `<div class="ocard" data-id="${o.id}">
+      <div class="top"><span>#${o.id} ${esc(o.customer || o.phone)}</span>${o.version > 1 ? `<span class="ver">v${o.version} edited</span>` : ""}</div>
+      <div class="muted">${(o.lines || []).filter(l => !l.removed).map(l => esc((l.display || "") + " " + (l.name || l.raw_item || ""))).join(", ")}</div>
+      <div class="amt">${rs(o.total)} <small class="muted">${esc(o.payment)}</small></div>
+      <div class="btnrow">${o.status === "new" ? `<button class="btn sm" data-act="packed">📦 Mark packed</button>` : ""}
+        ${o.status === "packed" ? `<button class="btn sm ok" data-act="delivered">🚚 Delivered</button>` : ""}
+        ${o.version ? `<a class="btn sm ghost" target="_blank" href="/invoice/${o.id}.pdf?lang=en">EN</a><a class="btn sm ghost" target="_blank" href="/invoice/${o.id}.pdf?lang=ur">اردو</a>` : ""}</div></div>`).join("") || `<div class="muted" style="font-size:12px">—</div>`;
+  });
+  document.querySelectorAll(".ocard").forEach(c => c.onclick = async e => {
+    const act = e.target.dataset.act;
+    if (e.target.tagName === "A") return;
+    if (act) { e.stopPropagation(); const r = await post(`/api/orders/${c.dataset.id}/status`, { status: act }); toast(r.ok ? `Order #${c.dataset.id} → ${act}` : r.error); window.Scene3D.burst(0xb57bff); return loadBoard(); }
+    openOrder(c.dataset.id);
+  });
+
+  const decs = d.decisions;
+  $("#decBadge").textContent = decs.length; $("#decBadge").classList.toggle("hidden", !decs.length);
+  const dsig = decs.map(x => x.id).join(",");
+  if ($("#decList").dataset.sig !== dsig) {
+    $("#decList").dataset.sig = dsig;
+    $("#decList").innerHTML = decs.map(x => `<div class="dec ${x.kind}" data-id="${x.id}">
+      <div class="kind">${x.kind.replace("_", " ")} · ${esc(x.customer || x.phone)}</div><div>${esc(x.summary)}</div>
+      ${["complaint", "question"].includes(x.kind) ? `<input placeholder="Reply to customer (optional)">` : ""}
+      <div class="btnrow"><button class="btn sm ok" data-a="approve">${["complaint", "question"].includes(x.kind) ? "✔ Resolve" : x.kind === "duplicate" || x.kind === "quantity_review" ? "✔ OK" : "✔ Approve"}</button>
+      ${["new_credit", "credit_limit", "packed_edit"].includes(x.kind) ? `<button class="btn sm no" data-a="reject">✖ Reject</button>` : ""}
+      ${x.order_id ? `<button class="btn sm ghost" data-a="view">Order #${x.order_id}</button>` : ""}</div></div>`).join("") || `<div class="muted">All clear ✨</div>`;
+    document.querySelectorAll(".dec button").forEach(b => b.onclick = async () => {
+      const card = b.closest(".dec"), id = card.dataset.id, a = b.dataset.a;
+      if (a === "view") return openOrder(decs.find(x => x.id == id).order_id);
+      const note = card.querySelector("input")?.value || null;
+      card.style.transition = ".5s"; card.style.transform = "rotateX(90deg)"; card.style.opacity = 0;
+      await post("/api/decisions/" + id, { action: a, note });
+      toast(a === "approve" ? "Approved" : "Rejected"); window.Scene3D.burst(a === "approve" ? 0x23d5ab : 0xff5d73);
+      loadBoard();
+    });
+  }
+
+  window.Scene3D.setStock(products);
+  $("#alerts").innerHTML = products.filter(p => p.alert).map(p => `<span class="alert ${p.alert}">${p.alert === "out" ? "⛔ OUT" : "⚠ LOW"}: ${esc(p.name)} (${+p.stock} ${p.unit})</span>`).join("");
+  const ssig = products.map(p => p.sku + p.stock + p.today_price).join();
+  if ($("#stockTbl").dataset.sig !== ssig) {
+    $("#stockTbl").dataset.sig = ssig;
+    $("#stockTbl").innerHTML = `<tr><th>SKU</th><th>Item</th><th>Stock</th><th>Today Rs</th><th></th></tr>` + products.map(p => `<tr data-sku="${p.sku}">
+      <td>${p.sku}</td><td>${esc(p.name)}<br><small class="muted">${esc(p.bulk_rule || "")}</small></td>
+      <td><input value="${+p.stock}" data-f="stock"> ${p.unit}</td><td><input value="${+p.today_price}" data-f="price"></td>
+      <td><button class="btn sm ghost">Save</button></td></tr>`).join("");
+    document.querySelectorAll("#stockTbl button").forEach(b => b.onclick = async () => {
+      const tr = b.closest("tr"), body = {};
+      tr.querySelectorAll("input").forEach(i => body[i.dataset.f] = parseFloat(i.value));
+      await post("/api/stock/" + tr.dataset.sku, body); toast("Stock / daily price updated"); $("#stockTbl").dataset.sig = ""; loadBoard();
+    });
+  }
+  const max = Math.max(1, ...s.items.map(i => +i.amount));
+  $("#sumItems").innerHTML = s.items.map(i => `<div style="margin:6px 0"><div class="line" style="border:0;padding:0"><span>${esc(i.name)}</span><b>${rs(i.amount)}</b></div><div class="bar" style="width:${i.amount / max * 100}%"></div></div>`).join("") || `<div class="muted">No sales yet today.</div>`;
+}
+
+async function openOrder(id) {
+  const d = await api("/api/orders/" + id);
+  const o = d.order;
+  const opts = sku => products.map(p => `<option value="${p.sku}" ${p.sku === sku ? "selected" : ""}>${esc(p.name)}</option>`).join("");
+  $("#modalBody").innerHTML = `<h3>Order #${o.id} <span class="pill ${o.status}">${o.status.replace("_", " ")}</span> ${o.version ? "· v" + o.version : ""}</h3>
+    <div class="muted" style="margin-bottom:8px">${esc(o.phone)} · ${esc(o.payment)} · delivery ${esc(o.delivery)}</div>
+    ${(o.lines || []).map(l => `<div class="line ${l.removed ? "removed" : l.changed ? "changed" : ""}"><span>${esc(l.display || "")} ${esc(l.name || l.raw_item || "")}
+      ${l.raw_item ? `<small class="muted">said: "${esc(l.raw_item)}"${l.match_reason ? " · " + esc(l.match_reason) : ""}</small>` : ""}</span>
+      <span>${l.sku && !l.removed ? `<select data-line="${l.id}" title="Correct item (bot learns)">${opts(l.sku)}</select>` : ""} <b>${rs(l.removed ? 0 : l.amount)}</b></span></div>`).join("")}
+    <div class="tot"><span>Total</span><span>${rs(o.total)}</span></div>
+    ${d.versions.length ? `<h3 style="margin-top:14px">Versions</h3>` + d.versions.map(v => `<div class="line"><span>v${v.version} · ${rs(v.total)} ${(v.changes || []).length ? "· " + esc(v.changes.join("; ")) : ""}</span>
+      <span><a class="btn sm ghost" target="_blank" href="/invoice/${o.id}.pdf?lang=en&v=${v.version}">EN</a> <a class="btn sm ghost" target="_blank" href="/invoice/${o.id}.pdf?lang=ur&v=${v.version}">اردو</a></span></div>`).join("") : ""}
+    ${d.whatsapp ? `<h3 style="margin-top:14px">WhatsApp confirmation</h3><div class="wa-preview">${esc(d.whatsapp)}</div>
+      <div class="btnrow"><button class="btn sm" id="copyWa">Copy</button></div>` : ""}`;
+  $("#modal").classList.remove("hidden");
+  $("#copyWa") && ($("#copyWa").onclick = () => { navigator.clipboard.writeText(d.whatsapp); toast("Copied"); });
+  document.querySelectorAll("#modalBody select").forEach(s => s.onchange = async () => {
+    const r = await post(`/api/orders/${o.id}/correct`, { line_id: s.dataset.line, sku: s.value });
+    toast(r.ok ? `Learned: "${r.learned.phrase}" → ${r.learned.sku}` : "Failed"); openOrder(o.id); loadBoard();
+  });
+}
+$("#modalX").onclick = () => $("#modal").classList.add("hidden");
+$("#modal").onclick = e => { if (e.target.id === "modal") $("#modal").classList.add("hidden"); };
+
+$("#loadForm").onsubmit = async e => {
+  e.preventDefault();
+  const fd = new FormData(e.target);
+  for (const [k, v] of [...fd.entries()]) if (!v.size) fd.delete(k);
+  if (![...fd.keys()].length) return toast("Choose at least one file");
+  const r = await api("/api/admin/load", { method: "POST", body: fd }); toast("Loaded: " + JSON.stringify(r));
+  $("#stockTbl").dataset.sig = ""; loadCustomers(phone); loadBoard();
+};
+$("#resetBtn").onclick = async () => { if (!confirm("Reset ALL data to the sample input files?")) return;
+  await api("/api/admin/load", { method: "POST" }); toast("Reset to sample files"); lastMsgId = 0; $("#chatBody").innerHTML = ""; $("#curOrder").innerHTML = "No order yet."; $("#stockTbl").dataset.sig = ""; loadCustomers(); loadBoard(); };
+$("#inboxForm").onsubmit = async e => {
+  e.preventDefault(); const fd = new FormData(e.target); if (!fd.get("file").size) return toast("Choose a JSON file");
+  toast("Replaying messages…"); const r = await api("/api/inbox", { method: "POST", body: fd }); toast(`Processed ${r.length} messages`); loadBoard();
+};
+
+/* ---------------- trace ---------------- */
+async function loadTrace() {
+  const f = $("#traceFilter").value;
+  const rows = await api("/api/traces" + (f ? "?phone=" + encodeURIComponent(f) : ""));
+  const by = {};
+  rows.forEach(r => (by[r.message_id] = by[r.message_id] || []).push(r));
+  const ids = Object.keys(by).sort((a, b) => b - a);
+  $("#traceList").innerHTML = ids.map(id => {
+    const st = by[id].sort((a, b) => a.id - b.id);
+    const ti = st.reduce((a, r) => a + r.tokens_in, 0), to = st.reduce((a, r) => a + r.tokens_out, 0);
+    const lat = st.find(r => r.step === "done")?.payload.latency_ms;
+    return `<div class="tmsg"><header><b>Message #${id} · ${esc(st[0].phone)}</b><span class="muted">${new Date(st[0].created_at).toLocaleTimeString()} · tokens in ${ti} / out ${to}${lat ? " · " + lat + " ms" : ""}</span></header>
+      ${st.map(r => `<div class="tstep ${r.step.startsWith("risk") ? "risk" : ""}"><b>${esc(r.step)}</b><pre>${esc(JSON.stringify(r.payload, null, 1))}</pre><span class="tok">${r.tokens_in || r.tokens_out ? `${r.tokens_in}→${r.tokens_out} tok<br>${r.ms} ms` : ""}</span></div>`).join("")}</div>`;
+  }).join("") || `<div class="muted">No traces yet.</div>`;
+}
+$("#traceFilter").onchange = loadTrace;
+
+/* ---------------- loop ---------------- */
+function refresh() {
+  if (view === "chat") loadChat();
+  if (view === "dash") loadBoard();
+  if (view === "trace") loadTrace();
+}
+(async () => {
+  await loadCustomers();
+  loadPractice(); loadChat(); loadBoard();
+  setInterval(() => { if (!busy) { if (view === "chat") loadChat(); if (view === "dash") loadBoard(); } api("/api/board").then(d => { $("#decBadge").textContent = d.decisions.length; $("#decBadge").classList.toggle("hidden", !d.decisions.length); }); }, 3000);
+})();

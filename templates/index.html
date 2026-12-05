@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kiryana Agent 3D</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<canvas id="bg3d"></canvas>
+
+<header class="topbar glass">
+  <div class="brand"><div class="cube"><span></span><span></span><span></span><span></span><span></span><span></span></div>
+    <div><b>Kiryana Agent</b><small>WhatsApp orders · live stock · owner control</small></div></div>
+  <nav>
+    <button data-view="chat" class="tab active">💬 Customer Chat</button>
+    <button data-view="dash" class="tab">📊 Owner Dashboard <i id="decBadge" class="badge hidden">0</i></button>
+    <button data-view="trace" class="tab">🧾 Trace</button>
+  </nav>
+</header>
+
+<main id="stage">
+  <!-- ================= CHAT VIEW ================= -->
+  <section id="view-chat" class="view active">
+    <div class="chat-wrap">
+      <div class="phone tilt" id="phone">
+        <div class="phone-notch"></div>
+        <div class="wa-head">
+          <div class="avatar">🛒</div>
+          <div class="wa-title"><b>Kiryana Store</b><small id="typing">online</small></div>
+          <select id="custSel" title="Send as"></select>
+        </div>
+        <div class="newnum"><input id="newPhone" placeholder="or type a number e.g. +92-333-0000001"><button id="useNum">Use</button></div>
+        <div class="wa-body" id="chatBody"></div>
+        <div class="wa-input">
+          <label class="icon-btn" title="Photo of handwritten list / voice file"><input type="file" id="fileIn" accept="image/*,audio/*" hidden>📎</label>
+          <input id="msgIn" placeholder="Type message… (Urdu / English / Roman Urdu)" autocomplete="off">
+          <button class="icon-btn rec" id="recBtn" title="Hold to record voice note">🎤</button>
+          <button class="icon-btn send" id="sendBtn">➤</button>
+        </div>
+      </div>
+
+      <div class="side">
+        <div class="card glass tilt">
+          <h3>Current order</h3>
+          <div id="curOrder" class="muted">No order yet for this customer.</div>
+        </div>
+        <div class="card glass tilt">
+          <h3>Practice inputs <small class="muted">from data/practice_messages.json</small></h3>
+          <div id="practice" class="chips"></div>
+        </div>
+        <div class="card glass tilt">
+          <h3>Customer memory</h3>
+          <div id="custInfo" class="muted">—</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= DASHBOARD VIEW ================= -->
+  <section id="view-dash" class="view">
+    <div class="kpis" id="kpis"></div>
+    <div class="dash-grid">
+      <div class="board glass">
+        <h3>Live orders</h3>
+        <div class="cols">
+          <div class="col" data-st="new"><h4><i class="dot new"></i>New</h4><div class="list"></div></div>
+          <div class="col" data-st="needs_clarification"><h4><i class="dot clar"></i>Needs clarification</h4><div class="list"></div></div>
+          <div class="col" data-st="packed"><h4><i class="dot packed"></i>Packed</h4><div class="list"></div></div>
+          <div class="col" data-st="delivered"><h4><i class="dot deliv"></i>Delivered</h4><div class="list"></div></div>
+        </div>
+      </div>
+      <div class="decisions glass">
+        <h3>⚡ Needs your decision</h3>
+        <div id="decList"></div>
+      </div>
+      <div class="stock glass">
+        <h3>Live stock <small class="muted">3D · drag to rotate</small></h3>
+        <div id="tower"></div>
+        <div id="alerts"></div>
+        <table class="stbl" id="stockTbl"></table>
+      </div>
+      <div class="summary glass">
+        <h3>Daily sales summary</h3>
+        <div id="sumItems"></div>
+        <h3 style="margin-top:14px">Exports</h3>
+        <div class="btnrow">
+          <a class="btn" href="/export/ledger.csv">⬇ Sales &amp; credit ledger (CSV)</a>
+          <a class="btn" href="/export/stock.csv">⬇ Updated stock sheet (CSV)</a>
+        </div>
+        <h3 style="margin-top:14px">Load input files <small class="muted">(judging data)</small></h3>
+        <form id="loadForm" class="loadform">
+          <label>Catalog CSV <input type="file" name="catalog" accept=".csv"></label>
+          <label>Customers JSON <input type="file" name="customers" accept=".json"></label>
+          <label>Daily prices CSV <input type="file" name="prices" accept=".csv"></label>
+          <div class="btnrow"><button class="btn" type="submit">Load files</button>
+            <button class="btn ghost" type="button" id="resetBtn">Reset to sample data</button></div>
+        </form>
+        <form id="inboxForm" class="loadform">
+          <label>Messages stream (JSON list of {from,text}) <input type="file" name="file" accept=".json"></label>
+          <button class="btn" type="submit">Replay messages</button>
+        </form>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= TRACE VIEW ================= -->
+  <section id="view-trace" class="view">
+    <div class="glass trace-wrap">
+      <div class="trace-head"><h3>Pipeline trace</h3>
+        <span class="muted">steps · extracted JSON · risk flags · token counts (from Gemini usage metadata)</span>
+        <select id="traceFilter"><option value="">All customers</option></select></div>
+      <div id="traceList"></div>
+    </div>
+  </section>
+</main>
+
+<div id="modal" class="modal hidden"><div class="modal-card glass"><button class="x" id="modalX">✕</button><div id="modalBody"></div></div></div>
+<div id="toast"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="/static/scene.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>

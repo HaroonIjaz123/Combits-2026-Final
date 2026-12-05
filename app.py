@@ -1,0 +1,238 @@
+import csv
+import io
+import json
+import os
+import time
+import uuid
+from datetime import date
+
+from dotenv import load_dotenv
+
+load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
+
+from flask import Flask, Response, jsonify, render_template, request, send_file  # noqa: E402
+
+from shop import bot, db, engine as E, invoice, loader  # noqa: E402
+from shop.rules import BASE  # noqa: E402
+
+app = Flask(__name__)
+UPLOADS = os.path.join(BASE, "uploads")
+os.makedirs(UPLOADS, exist_ok=True)
+db.init()
+if not db.one("SELECT 1 AS x FROM products LIMIT 1"):
+    loader.load_default_files()
+
+
+def J(rows):
+    return jsonify(db.jsonable(rows))
+
+
+@app.get("/")
+def index():
+    return render_template("index.html")
+
+
+# ---------------------------------------------------------------- customer side (WhatsApp stream)
+@app.post("/api/message")
+def message():
+    js = request.get_json(silent=True) or {}
+    phone = request.form.get("phone") or js.get("phone")
+    text = request.form.get("text") or js.get("text")
+    f = request.files.get("file")
+    if f:
+        data = f.read()
+        mime = f.mimetype or "application/octet-stream"
+        ext = os.path.splitext(f.filename or "")[1] or (".webm" if mime.startswith("audio") else ".jpg")
+        name = f"{int(time.time())}_{uuid.uuid4().hex[:6]}{ext}"
+        with open(os.path.join(UPLOADS, name), "wb") as fh:
+            fh.write(data)
+        kind = "voice" if mime.startswith("audio") or ext in (".ogg", ".opus", ".mp3", ".m4a", ".wav", ".webm") else "photo"
+        if kind == "voice" and not mime.startswith("audio"):
+            mime = {".ogg": "audio/ogg", ".opus": "audio/ogg", ".mp3": "audio/mp3", ".m4a": "audio/mp4",
+                    ".wav": "audio/wav", ".webm": "audio/webm"}.get(ext, "audio/ogg")
+        if mime == "video/webm":
+            mime = "audio/webm"
+        return jsonify(bot.handle(phone, kind, text or None, data, mime, f"/uploads/{name}"))
+    if not text:
+        return jsonify({"error": "empty"}), 400
+    return jsonify(bot.handle(phone, "text", text))
+
+
+@app.post("/api/inbox")
+def inbox():
+    """Replay a messages input file (JSON list of {from, text}) as a stream."""
+    f = request.files.get("file")
+    items = json.loads(f.read().decode("utf-8")) if f else (request.json or [])
+    out = []
+    for m in items:
+        out.append({"from": m.get("from") or m.get("phone"), "text": m.get("text"),
+                    **bot.handle(m.get("from") or m.get("phone"), "text", m.get("text"))})
+    return jsonify(out)
+
+
+@app.get("/uploads/<path:name>")
+def uploads(name):
+    return send_file(os.path.join(UPLOADS, os.path.basename(name)))
+
+
+@app.get("/api/chat/<path:phone>")
+def chat(phone):
+    phone = loader.norm_phone(phone)
+    return J(db.q("SELECT * FROM messages WHERE phone=%s ORDER BY id", (phone,)))
+
+
+@app.get("/api/practice")
+def practice():
+    path = os.path.join(BASE, "data", "practice_messages.json")
+    return jsonify(json.load(open(path, encoding="utf-8")) if os.path.exists(path) else [])
+
+
+@app.get("/api/customers")
+def customers():
+    return J(db.q("SELECT * FROM customers ORDER BY is_new, name NULLS LAST"))
+
+
+# ---------------------------------------------------------------- owner dashboard
+@app.get("/api/board")
+def board():
+    orders = db.q("""SELECT o.*, c.name AS customer FROM orders o LEFT JOIN customers c ON c.phone=o.phone
+                     WHERE o.history=false AND o.status<>'cancelled' ORDER BY o.updated_at DESC""")
+    prods = E.products()
+    for p in prods:
+        p["alert"] = E.low_stock(p)
+    today = db.one("""SELECT COUNT(DISTINCT order_id) AS orders, COALESCE(SUM(amount),0) AS sales,
+                      COALESCE(SUM(amount) FILTER (WHERE payment='credit'),0) AS credit,
+                      COALESCE(SUM(amount) FILTER (WHERE payment='cash'),0) AS cash
+                      FROM ledger WHERE day=CURRENT_DATE AND kind IN ('sale','adjustment')""")
+    items = db.q("""SELECT l->>'name' AS name, SUM((l->>'amount')::numeric) AS amount
+                    FROM orders o, jsonb_array_elements(o.lines) l
+                    WHERE o.history=false AND o.status IN ('new','packed','delivered') AND o.created_at::date=CURRENT_DATE
+                    AND COALESCE((l->>'removed')::boolean,false)=false GROUP BY 1 ORDER BY 2 DESC""")
+    decisions = db.q("SELECT d.*, c.name AS customer FROM decisions d LEFT JOIN customers c ON c.phone=d.phone "
+                     "WHERE d.status='open' ORDER BY d.id DESC")
+    tok = db.one("SELECT COALESCE(SUM(tokens_in),0) AS tin, COALESCE(SUM(tokens_out),0) AS tout FROM traces "
+                 "WHERE created_at::date=CURRENT_DATE")
+    return J({"orders": orders, "products": prods, "summary": {**today, "items": items, **tok},
+              "decisions": decisions})
+
+
+@app.get("/api/orders/<int:oid>")
+def order(oid):
+    o = db.one("SELECT * FROM orders WHERE id=%s", (oid,))
+    if not o:
+        return jsonify({"error": "not found"}), 404
+    vers = db.q("SELECT * FROM order_versions WHERE order_id=%s ORDER BY version", (oid,))
+    return J({"order": o, "versions": vers, "whatsapp": bot.whatsapp_text(oid) if o["version"] else None})
+
+
+@app.post("/api/orders/<int:oid>/status")
+def order_status(oid):
+    st = request.json.get("status")
+    flow = {"new": "packed", "packed": "delivered"}
+    o = db.one("SELECT status FROM orders WHERE id=%s", (oid,))
+    if not o or flow.get(o["status"]) != st:
+        return jsonify({"ok": False, "error": f"cannot move {o and o['status']} -> {st}"}), 400
+    db.run("UPDATE orders SET status=%s, updated_at=now() WHERE id=%s", (st, oid))
+    return jsonify({"ok": True})
+
+
+@app.post("/api/orders/<int:oid>/correct")
+def order_correct(oid):
+    b = request.json
+    return jsonify(bot.owner_correct_line(oid, b["line_id"], b["sku"]))
+
+
+@app.post("/api/decisions/<int:did>")
+def decide(did):
+    b = request.json
+    return J(bot.owner_resolve(did, b.get("action", "approve"), b.get("note")))
+
+
+@app.post("/api/stock/<sku>")
+def stock_update(sku):
+    b = request.json
+    with db.conn() as c:
+        if b.get("stock") is not None:
+            cur = c.execute("SELECT stock FROM products WHERE sku=%s", (sku,)).fetchone()
+            c.execute("UPDATE products SET stock=%s, updated_at=now() WHERE sku=%s", (b["stock"], sku))
+            c.execute("INSERT INTO stock_moves (sku, delta, reason) VALUES (%s,%s,'owner stock update')",
+                      (sku, float(b["stock"]) - float(cur["stock"])))
+        if b.get("price") is not None:
+            c.execute("""INSERT INTO daily_prices (sku, day, price) VALUES (%s, CURRENT_DATE, %s)
+                         ON CONFLICT (sku, day) DO UPDATE SET price=EXCLUDED.price""", (sku, b["price"]))
+    return jsonify({"ok": True})
+
+
+@app.get("/api/traces")
+def traces():
+    phone = request.args.get("phone")
+    if phone:
+        return J(db.q("SELECT * FROM traces WHERE phone=%s ORDER BY id DESC LIMIT 300", (loader.norm_phone(phone),)))
+    return J(db.q("SELECT * FROM traces ORDER BY id DESC LIMIT 300"))
+
+
+@app.post("/api/admin/load")
+def admin_load():
+    """Load new catalog/stock/customers/daily prices supplied at judging (input files)."""
+    fs = request.files
+    if not fs:
+        return jsonify(loader.load_default_files())
+    out = {}
+    if "catalog" in fs and "customers" in fs:
+        out = loader.reset_and_load(fs["catalog"].read().decode("utf-8-sig"), fs["customers"].read().decode("utf-8-sig"),
+                                    fs["prices"].read().decode("utf-8-sig") if "prices" in fs else None)
+    else:
+        if "catalog" in fs:
+            out["catalog"] = loader.load_catalog(fs["catalog"].read().decode("utf-8-sig"))
+        if "customers" in fs:
+            out["customers"] = loader.load_customers(fs["customers"].read().decode("utf-8-sig"))
+        if "prices" in fs:
+            out["daily_prices"] = loader.load_daily_prices(fs["prices"].read().decode("utf-8-sig"))
+    return jsonify(out)
+
+
+# ---------------------------------------------------------------- outputs
+@app.get("/invoice/<int:oid>.pdf")
+def invoice_pdf(oid):
+    lang = request.args.get("lang", "en")
+    v = request.args.get("v", type=int)
+    pdf = invoice.build(oid, lang, v)
+    return Response(pdf, mimetype="application/pdf", headers={
+        "Content-Disposition": f"{'attachment' if request.args.get('dl') else 'inline'}; filename=invoice_{oid}_v{v or 'latest'}_{lang}.pdf"})
+
+
+def csv_response(rows, header, name):
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(header)
+    w.writerows(rows)
+    return Response(buf.getvalue(), mimetype="text/csv", headers={"Content-Disposition": f"attachment; filename={name}"})
+
+
+@app.get("/export/stock.csv")
+def export_stock():
+    rows = [[p["sku"], p["name"], E.fmt_qty(p["stock"]), p["unit"], p["today_price"], p["bulk_rule"] or "",
+             E.low_stock(p) or "ok"] for p in E.products()]
+    return csv_response(rows, ["SKU", "Item Name", "Stock", "Unit", "Price Today (Rs)", "Bulk Rule", "Alert"],
+                        f"stock_{date.today()}.csv")
+
+
+@app.get("/export/ledger.csv")
+def export_ledger():
+    day = request.args.get("day") or str(date.today())
+    rows = db.q("""SELECT l.created_at, l.order_id, l.phone, c.name, l.kind, l.payment, l.amount, l.balance_after, l.note
+                   FROM ledger l LEFT JOIN customers c ON c.phone=l.phone WHERE l.day=%s ORDER BY l.id""", (day,))
+    data = [[str(r["created_at"])[:19], r["order_id"], r["phone"], r["name"] or "", r["kind"], r["payment"],
+             float(r["amount"]), "" if r["balance_after"] is None else float(r["balance_after"]), r["note"]] for r in rows]
+    sales = sum(d[6] for d in data)
+    credit = sum(d[6] for d in data if d[5] == "credit")
+    data += [[], ["TOTAL SALES", "", "", "", "", "", sales], ["ON CREDIT", "", "", "", "", "", credit],
+             ["CASH", "", "", "", "", "", sales - credit], [], ["CUSTOMER", "PHONE", "CREDIT LIMIT", "BALANCE"]]
+    for cu in db.q("SELECT * FROM customers ORDER BY name NULLS LAST"):
+        data.append([cu["name"] or "(new)", cu["phone"], float(cu["credit_limit"]), float(cu["balance"])])
+    return csv_response(data, ["Time", "Order", "Phone", "Customer", "Type", "Payment", "Amount (Rs)",
+                               "Credit Balance After", "Note"], f"sales_credit_ledger_{day}.csv")
+
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)), debug=False, threaded=True)
