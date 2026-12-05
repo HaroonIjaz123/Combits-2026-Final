@@ -348,6 +348,43 @@ def main():
               "TOTAL SALES" in lg.text and "Tariq Mahmood" in lg.text and "ON CREDIT" in lg.text, lg.text[-300:])
         low = [p for p in app.api("/api/board")["products"] if p["alert"]]
         check("low/out-of-stock alerts present (Olper's out)", any(p["sku"] == "MILK-01" and p["alert"] == "out" for p in low), low)
+        # live 3D stock shelf + restock + validation
+        app.tab("dash")
+        app.d.execute_script("document.querySelector('.stock').scrollIntoView()"); time.sleep(1.5)
+        prods = app.api("/api/board")["products"]
+        names = app.js("return [...document.querySelectorAll('#tower .shelf-name b')].map(b=>b.textContent)")
+        check("3D shelf has one labelled bin per product", sorted(names) == sorted(p["sku"] for p in prods), names)
+        pct = app.js("return [...document.querySelectorAll('#tower .shelf-pct')].map(x=>x.textContent)")
+        check("out-of-stock bin is marked OUT on the shelf", "OUT" in pct, pct, app.shot("3d stock shelf"))
+        check("legend and filter counts shown",
+              app.d.find_element(By.ID, "fOut").text == str(sum(p["alert"] == "out" for p in prods)) and
+              "Reorder level" in app.d.find_element(By.CSS_SELECTOR, ".shelf-legend").text)
+        before_s = next(p["stock"] for p in prods if p["sku"] == "SUG-01")
+        bad = requests.post(app.url + "/api/stock/SUG-01", json={"stock": -5}, timeout=10)
+        check("negative stock rejected", bad.status_code == 400, bad.text)
+        app.js("openStock('SUG-01')"); time.sleep(1)
+        app.d.find_element(By.ID, "rsQty").send_keys("10"); app.d.find_element(By.ID, "rsBtn").click(); time.sleep(2)
+        after_s = next(p["stock"] for p in app.api("/api/board")["products"] if p["sku"] == "SUG-01")
+        hist = app.d.find_element(By.CSS_SELECTOR, ".stock-hist").text
+        check("+ Restock adds stock (+10 kg) and shows in history", float(after_s) == float(before_s) + 10 and "restock" in hist,
+              {"before": before_s, "after": after_s}, app.shot("restock popup"))
+        app.d.find_element(By.ID, "modalX").click()
+
+        # stock & sales PDF report
+        rp = requests.get(app.url + "/report/stock-sales.pdf?dl=1", timeout=60)
+        open(os.path.join(OUT, "downloads", "stock_sales_report.pdf"), "wb").write(rp.content)
+        try:
+            import subprocess
+            txt = subprocess.run(["pdftotext", "-layout", os.path.join(OUT, "downloads", "stock_sales_report.pdf"), "-"],
+                                 capture_output=True, text=True, timeout=30).stdout
+        except OSError:
+            txt = ""
+        check("stock & sales PDF report generated", rp.content[:4] == b"%PDF", len(rp.content))
+        if txt:
+            check("report has stock table, sales records with customer/items/qty/price, by-customer and by-item",
+                  all(w in txt for w in ("Current stock", "Sales records", "Tariq Mahmood", "Unit price", "Quantity",
+                                         "Sales by customer", "Sales by item", "Super Kernel Basmati Rice")), txt[:400])
+
         app.tab("trace")
         time.sleep(1.5)
         txt = app.d.find_element(By.ID, "traceList").text

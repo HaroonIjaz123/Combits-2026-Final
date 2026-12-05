@@ -15,6 +15,8 @@ CREATE TABLE IF NOT EXISTS products (
   unit TEXT NOT NULL, price NUMERIC NOT NULL, bulk_rule TEXT,
   bulk_min NUMERIC, bulk_price NUMERIC, piece_price NUMERIC,
   stock NUMERIC NOT NULL DEFAULT 0, updated_at TIMESTAMPTZ DEFAULT now());
+ALTER TABLE products ADD COLUMN IF NOT EXISTS full_level NUMERIC;
+ALTER TABLE products ADD COLUMN IF NOT EXISTS reorder_level NUMERIC;
 CREATE TABLE IF NOT EXISTS daily_prices (
   sku TEXT, day DATE DEFAULT CURRENT_DATE, price NUMERIC, PRIMARY KEY (sku, day));
 CREATE TABLE IF NOT EXISTS customers (

@@ -50,13 +50,19 @@ def load_catalog(text):
             unit = norm_unit(raw_unit) or raw_unit.rstrip("s") or "pack"
             if unit == "g":
                 unit = "kg"
-            c.execute("""INSERT INTO products (sku,name,aliases,unit,price,bulk_rule,bulk_min,bulk_price,piece_price,stock,updated_at)
-                         VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,now())
+            stock = _num(_col(r, "stock")) or 0
+            # optional columns: "Full"/"Capacity"/"Max" and "Reorder"/"Min"; full defaults to the loaded stock
+            full = _num(_col(r, "full", "capacity", "max")) or stock
+            reorder = _num(_col(r, "reorder", "min"))
+            c.execute("""INSERT INTO products (sku,name,aliases,unit,price,bulk_rule,bulk_min,bulk_price,piece_price,stock,
+                                               full_level,reorder_level,updated_at)
+                         VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,now())
                          ON CONFLICT (sku) DO UPDATE SET name=EXCLUDED.name, aliases=EXCLUDED.aliases, unit=EXCLUDED.unit,
                            price=EXCLUDED.price, bulk_rule=EXCLUDED.bulk_rule, bulk_min=EXCLUDED.bulk_min,
-                           bulk_price=EXCLUDED.bulk_price, piece_price=EXCLUDED.piece_price, stock=EXCLUDED.stock, updated_at=now()""",
+                           bulk_price=EXCLUDED.bulk_price, piece_price=EXCLUDED.piece_price, stock=EXCLUDED.stock,
+                           full_level=EXCLUDED.full_level, reorder_level=EXCLUDED.reorder_level, updated_at=now()""",
                       (sku, _col(r, "item", "name"), aliases, unit, _num(_col(r, "price")) or 0,
-                       _col(r, "bulk"), bmin, bprice, pprice, _num(_col(r, "stock")) or 0))
+                       _col(r, "bulk"), bmin, bprice, pprice, stock, full, reorder))
     return len(rows)
 
 

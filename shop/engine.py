@@ -79,9 +79,11 @@ def products(c=None):
              LEFT JOIN daily_prices dp ON dp.sku=p.sku AND dp.day=CURRENT_DATE ORDER BY p.sku"""
     rows = c.execute(sql).fetchall() if c else db.q(sql)
     for r in rows:
-        for k in ("price", "bulk_min", "bulk_price", "piece_price", "stock", "daily_price"):
+        for k in ("price", "bulk_min", "bulk_price", "piece_price", "stock", "daily_price", "full_level", "reorder_level"):
             r[k] = float(r[k]) if r[k] is not None else None
         r["today_price"] = r["daily_price"] if r["daily_price"] is not None else r["price"]
+        r["reorder"] = reorder_level(r)
+        r["full"] = max(r["full_level"] or 0, r["stock"], r["reorder"] * 2, 1)
     return rows
 
 
@@ -262,11 +264,24 @@ def sanity(unit, qty, customer):
     return None
 
 
+def reorder_level(p):
+    """Per-product reorder level (catalog/owner) or the rules.json default for its unit."""
+    if p.get("reorder_level") is not None:
+        return float(p["reorder_level"])
+    return float(RULES["low_stock_threshold"].get(p["unit"], 0))
+
+
 def low_stock(p):
     if p["stock"] <= 0:
         return "out"
-    th = RULES["low_stock_threshold"].get(p["unit"])
-    return "low" if th is not None and p["stock"] <= th else None
+    return "low" if p["stock"] <= reorder_level(p) else None
+
+
+def sold_today():
+    """Net quantity sold today per SKU, from stock movements caused by orders (edits/cancels included)."""
+    rows = db.q("""SELECT sku, -SUM(delta) AS sold FROM stock_moves
+                   WHERE order_id IS NOT NULL AND created_at::date = CURRENT_DATE GROUP BY sku""")
+    return {r["sku"]: max(0.0, float(r["sold"] or 0)) for r in rows}
 
 # ---------------------------------------------------------------- stock & ledger (inside a txn)
 

@@ -61,7 +61,20 @@ def _u(path, media=False):
     return f"{base}/waInstance{c['id']}/{path}/{c['token']}"
 
 
+_STATE = {"at": 0.0, "val": None}
+
+
 def state():
+    """Instance state, cached 60 s (errors 15 s) so dashboard polling doesn't hit GREEN-API rate limits (HTTP 429)."""
+    if forced_dry() or not configured():
+        return _state_uncached()
+    ttl = 60 if (_STATE["val"] or {}).get("state") == "authorized" else 15
+    if _STATE["val"] is None or time.time() - _STATE["at"] > ttl:
+        _STATE["val"], _STATE["at"] = _state_uncached(), time.time()
+    return _STATE["val"]
+
+
+def _state_uncached():
     if forced_dry():
         return {"mode": "dry_run", "state": "test mode - sending disabled"}
     if not configured():

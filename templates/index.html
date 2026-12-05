@@ -121,7 +121,20 @@
       </div>
       <div class="stock glass">
         <div class="panel-heading"><h2>Live stock</h2><span class="panel-kicker">STOCK LEVELS</span></div>
-        <div id="tower"></div>
+        <div class="shelf-bar">
+          <div class="shelf-legend" aria-hidden="true">
+            <span><i class="sw ok"></i>Healthy</span><span><i class="sw low"></i>Low (below reorder line)</span>
+            <span><i class="sw out"></i>Out of stock</span><span><i class="sw line"></i>Reorder level</span>
+          </div>
+          <div class="shelf-filters" role="group" aria-label="Filter stock">
+            <button data-f="all" class="on">All <b id="fAll">0</b></button>
+            <button data-f="low">Low <b id="fLow">0</b></button>
+            <button data-f="out">Out <b id="fOut">0</b></button>
+            <button id="shelfPause" class="icon" aria-label="Pause motion" title="Pause motion">❚❚</button>
+          </div>
+        </div>
+        <p id="shelfSummary" class="sr-only"></p>
+        <div id="tower" aria-hidden="true"></div>
         <div id="alerts"></div>
         <table class="stbl" id="stockTbl"></table>
       </div>
@@ -132,6 +145,11 @@
         <div class="btnrow">
           <a class="btn ghost" href="/export/ledger.csv">Sales &amp; credit ledger <span>CSV</span></a>
           <a class="btn ghost" href="/export/stock.csv">Updated stock sheet <span>CSV</span></a>
+        </div>
+        <div class="btnrow report-row">
+          <input type="date" id="reportDay" aria-label="Report day">
+          <a class="btn" id="reportView" href="/report/stock-sales.pdf" target="_blank" rel="noopener">Stock &amp; sales report <span>PDF</span></a>
+          <a class="btn ghost" id="reportDl" href="/report/stock-sales.pdf?dl=1">Download</a>
         </div>
         <h3 class="subheading">Load input files <small class="muted">(judging data)</small></h3>
         <form id="loadForm" class="loadform">
