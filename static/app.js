@@ -10,6 +10,43 @@ function toast(t) { const el = $("#toast"); el.textContent = t; el.classList.add
 
 let phone = null, view = "chat", lastMsgId = 0, products = [], busy = false;
 const EMPTY_CHAT = $("#chatBody").innerHTML.trim();
+const speechAvailable = "speechSynthesis" in window && "SpeechSynthesisUtterance" in window;
+let speakRepliesEnabled = speechAvailable && localStorage.getItem("speakReplies") === "true";
+
+function updateSpeakButton() {
+  const button = $("#speakBtn");
+  button.disabled = !speechAvailable;
+  button.classList.toggle("on", speakRepliesEnabled);
+  button.setAttribute("aria-pressed", String(speakRepliesEnabled));
+  button.setAttribute("aria-label", speechAvailable
+    ? `Speak replies ${speakRepliesEnabled ? "on" : "off"}`
+    : "Spoken replies unavailable in this browser");
+  button.title = speechAvailable
+    ? `Speak replies ${speakRepliesEnabled ? "on" : "off"}`
+    : "Spoken replies are unavailable in this browser";
+}
+
+function speakReply(replies) {
+  if (!speakRepliesEnabled || !speechAvailable || !Array.isArray(replies)) return;
+  const text = replies.map(reply => String(reply || "").trim()).filter(Boolean).join(" ");
+  if (!text) return;
+  window.speechSynthesis.cancel();
+  const utterance = new window.SpeechSynthesisUtterance(text);
+  utterance.lang = /[\u0600-\u06ff]/.test(text) ? "ur-PK" : "en-PK";
+  utterance.onerror = event => {
+    if (event.error !== "canceled" && event.error !== "interrupted") toast("Speech playback failed");
+  };
+  window.speechSynthesis.speak(utterance);
+}
+
+updateSpeakButton();
+$("#speakBtn").onclick = () => {
+  if (!speechAvailable) return;
+  speakRepliesEnabled = !speakRepliesEnabled;
+  localStorage.setItem("speakReplies", String(speakRepliesEnabled));
+  if (!speakRepliesEnabled) window.speechSynthesis.cancel();
+  updateSpeakButton();
+};
 
 function applyTheme(theme) {
   const dark = theme === "dark";
@@ -119,7 +156,12 @@ async function send(text, file) {
   if (file) fd.append("file", file, file.name || "voice.webm");
   const local = { id: 0, direction: "in", kind: file ? (file.type.startsWith("audio") ? "voice" : "photo") : "text", body: text || "", created_at: new Date(), media: file ? URL.createObjectURL(file) : null };
   $("#chatBody").insertAdjacentHTML("beforeend", bubble(local)); typing(true);
-  try { await fetch("/api/message", { method: "POST", body: fd }); } catch (e) { toast("Send failed"); }
+  try {
+    const response = await fetch("/api/message", { method: "POST", body: fd });
+    const result = await response.json();
+    if (!response.ok) toast(result.error || "Send failed");
+    else speakReply(result.replies);
+  } catch (e) { toast("Send failed"); }
   typing(false); busy = false;
   lastMsgId = 0; await loadChat(); loadCustomers(phone);
   if (view !== "chat") refresh();

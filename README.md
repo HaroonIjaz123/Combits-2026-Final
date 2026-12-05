@@ -13,6 +13,22 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 `.env` needs `GEMINI_API_KEY` (optional `GEMINI_BACKUP`, `GEMINI_MODEL`) and `DATABASE_URL`.
 All tables live in the `shop` schema of that database.
 
+### Local PostgreSQL on Arch / Omarchy
+
+The app currently requires PostgreSQL (the older project guide mentions SQLite, but the implementation uses
+PostgreSQL). For a local peer-authenticated database:
+
+```bash
+sudo pacman -S postgresql
+sudo -u postgres initdb -D /var/lib/postgres/data --auth-local=peer --auth-host=scram-sha-256
+sudo systemctl enable --now postgresql
+sudo -u postgres createuser --no-createdb --no-createrole "$USER"  # only if the role doesn't exist
+sudo -u postgres createdb --owner="$USER" combits
+```
+
+Set `DATABASE_URL=postgresql:///combits` in `.env`. The `initdb` command is one-time; do not run it over an
+existing data directory.
+
 ## Inputs (nothing hardcoded)
 
 | File | What |
