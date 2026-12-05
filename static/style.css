@@ -644,3 +644,17 @@ nav { display: flex; flex-direction: column; gap: 5px; }
 .wab.dry_run { color: var(--warn); background: var(--warn-soft); }
 .wab.not_on_whatsapp, .wab.invalid_number, .wab.error { color: var(--bad-text); background: var(--bad-surface); border-color: var(--bad-soft); }
 .dl { padding: 6px 0; font-size: 12px; border-bottom: 1px dashed var(--border); }
+
+/* live WhatsApp number check */
+.numcheck { display: none; align-items: center; gap: 7px; padding: 6px 14px; font-size: 11px; color: var(--muted);
+  background: var(--wa-entry); border-bottom: 1px solid var(--border); }
+.numcheck.show { display: flex; animation: enter .2s ease both; }
+.numcheck i { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--subtle); }
+.numcheck.checking i { animation: pulseDot 1s ease-in-out infinite; }
+.numcheck.on_whatsapp { color: #5fbf8f; } .numcheck.on_whatsapp i { background: #5fbf8f; box-shadow: 0 0 0 4px rgba(95,191,143,.15); }
+.numcheck.not_on_whatsapp, .numcheck.invalid, .numcheck.landline { color: var(--bad-text); }
+.numcheck.not_on_whatsapp i, .numcheck.invalid i, .numcheck.landline i { background: var(--bad); box-shadow: 0 0 0 4px var(--bad-soft); }
+.numcheck.dry_run, .numcheck.error { color: var(--warn); } .numcheck.dry_run i, .numcheck.error i { background: var(--warn); }
+.numcheck small { margin-left: auto; color: var(--subtle); }
+.newnum input.ok { border-color: rgba(95,191,143,.6); } .newnum input.bad { border-color: var(--bad); }
+@keyframes pulseDot { 50% { opacity: .35; transform: scale(.8); } }

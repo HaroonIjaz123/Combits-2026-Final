@@ -160,6 +160,12 @@ def resend_receipt(oid):
     return jsonify(whatsapp.send_receipt(oid, (request.get_json(silent=True) or {}).get("lang")))
 
 
+@app.get("/api/whatsapp/check")
+def wa_check():
+    """Live 'is this a WhatsApp account?' check for the number box (cached per number)."""
+    return jsonify(whatsapp.lookup(request.args.get("phone", ""), request.args.get("cached") == "1"))
+
+
 @app.get("/api/whatsapp/status")
 def wa_status():
     return jsonify(whatsapp.state())

@@ -54,10 +54,57 @@ function renderCustInfo(c) {
   $("#custInfo").innerHTML = c ? `<b>${esc(c.name || "New number")}</b> <span class="pill ${c.is_new ? "needs_clarification" : "new"}">${c.is_new ? "new number" : esc(c.type)}</span>
     <div class="line"><span>Credit limit</span><b>${rs(c.credit_limit)}</b></div>
     <div class="line"><span>Khata balance</span><b>${rs(c.balance)}</b></div>
-    <div style="margin-top:8px"><div class="bar" style="width:${c.credit_limit > 0 ? Math.min(100, c.balance / c.credit_limit * 100) : 0}%"></div></div>`
+    <div style="margin-top:8px"><div class="bar" style="width:${c.credit_limit > 0 ? Math.min(100, c.balance / c.credit_limit * 100) : 0}%"></div></div>
+    <div class="line"><span>WhatsApp</span><span id="custWa" class="muted">…</span></div>`
     : "New number — will be created on first message.";
+  if (c) api("/api/whatsapp/check?cached=1&phone=" + encodeURIComponent(c.phone)).then(r => {
+    const el = $("#custWa"); if (!el) return;
+    const label = { on_whatsapp: "✓ on WhatsApp", not_on_whatsapp: "✗ not on WhatsApp", invalid: "✗ invalid number",
+      landline: "✗ landline", unknown: "not checked yet" }[r.status] || r.message;
+    el.textContent = label;
+    el.className = r.status === "on_whatsapp" ? "wab sent" : ["not_on_whatsapp", "invalid", "landline"].includes(r.status) ? "wab error" : "muted";
+  }).catch(() => {});
 }
 $("#custSel").onchange = () => { phone = $("#custSel").value; lastMsgId = 0; $("#chatBody").innerHTML = ""; loadCustomers(phone); refresh(); };
+/* ---------------- live WhatsApp number check ---------------- */
+function phoneShape(v) {
+  let d = (v || "").replace(/\D/g, "");
+  if (d.startsWith("0092")) d = d.slice(2);
+  if (d.startsWith("03")) d = "92" + d.slice(1);
+  else if (d.startsWith("3") && d.length === 10) d = "92" + d;
+  if (!d) return { state: "empty" };
+  if (d.startsWith("923")) return d.length === 12 ? { state: "complete", number: d } : d.length < 12 ? { state: "typing" } : { state: "invalid" };
+  if (d.startsWith("92") || (d.startsWith("0") && !d.startsWith("03")))
+    return d.length >= 10 ? { state: "landline" } : { state: "typing" };
+  if (/^[1-9]\d{9,14}$/.test(d)) return { state: "complete", number: d };
+  return d.length < 10 ? { state: "typing" } : { state: "invalid" };
+}
+let numSeq = 0, numTimer = null;
+function showNumCheck(cls, text, note = "") {
+  const el = $("#numCheck"), inp = $("#newPhone");
+  el.className = "numcheck " + (cls ? "show " + cls : "");
+  el.innerHTML = cls ? `<i></i><span>${esc(text)}</span>${note ? `<small>${esc(note)}</small>` : ""}` : "";
+  inp.classList.toggle("ok", cls === "on_whatsapp");
+  inp.classList.toggle("bad", ["not_on_whatsapp", "invalid", "landline"].includes(cls));
+}
+$("#newPhone").addEventListener("input", () => {
+  const v = $("#newPhone").value, s = phoneShape(v), seq = ++numSeq;
+  clearTimeout(numTimer);
+  if (s.state === "empty") return showNumCheck("");
+  if (s.state === "typing") return showNumCheck("typing", "Keep typing… (e.g. 0333 1234567)");
+  if (s.state === "invalid") return showNumCheck("invalid", "Invalid number");
+  if (s.state === "landline") return showNumCheck("landline", "Landline — no WhatsApp");
+  showNumCheck("checking", "Checking WhatsApp…");
+  numTimer = setTimeout(async () => {
+    try {
+      const r = await api("/api/whatsapp/check?phone=" + encodeURIComponent(v));
+      if (seq !== numSeq) return;  // user kept typing; ignore stale answer
+      showNumCheck(r.status, r.message, r.cached ? "saved check" : r.status.includes("whatsapp") ? "checked live" : "");
+    } catch (e) { if (seq === numSeq) showNumCheck("error", "Couldn't verify WhatsApp right now"); }
+  }, 500);
+});
+$("#newPhone").addEventListener("keydown", e => { if (e.key === "Enter") $("#useNum").click(); });
+
 $("#useNum").onclick = () => { const v = $("#newPhone").value.trim(); if (!v) return; phone = v; lastMsgId = 0; $("#chatBody").innerHTML = ""; loadCustomers(v); refresh(); };
 $("#chatBody").onclick = e => {
   if (!e.target.closest("#emptyPractice")) return;

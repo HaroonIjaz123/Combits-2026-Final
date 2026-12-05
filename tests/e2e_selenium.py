@@ -154,6 +154,7 @@ def main():
     ap.add_argument("--url", default="http://localhost:5000")
     ap.add_argument("--headed", action="store_true")
     ap.add_argument("--voice", help="optional real voice-note file (ogg/mp3/m4a/wav/webm) from Tariq")
+    ap.add_argument("--wa-number", help="number for the live WhatsApp check (default 03419085535, cached after first check)")
     args = ap.parse_args()
     os.makedirs(os.path.join(OUT, "downloads"), exist_ok=True)
 
@@ -168,6 +169,24 @@ def main():
     t0 = time.time()
     try:
         # =========================================================== 1. multi-input
+        section = "0. Live WhatsApp check on the number box"
+        print(f"\n== {section}")
+        app.tab("chat")
+        box = app.d.find_element(By.ID, "newPhone")
+
+        def typed(v, wait=0.6):
+            box.clear(); box.send_keys(v); time.sleep(wait)
+            return app.d.find_element(By.ID, "numCheck").text
+
+        check("partial number -> 'keep typing'", has(typed("0341"), "keep typing"))
+        check("too long -> 'invalid number'", has(typed("034190855359"), "invalid"))
+        check("landline -> 'no WhatsApp'", has(typed("051-1234567"), "landline"))
+        res = typed(args.wa_number or "03419085535", 6)
+        check("complete mobile -> WhatsApp verdict shown before sending",
+              any(has(res, w) for w in ("on whatsapp", "not on whatsapp", "not checked", "couldn't verify")), res,
+              app.shot("live whatsapp check"))
+        box.clear()
+
         section = "1. Voice / photo / local units / same as last time"
         print(f"\n== {section}")
         app.customer(TARIQ)

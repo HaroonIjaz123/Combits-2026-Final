@@ -85,6 +85,52 @@ def check_whatsapp(number):
     return bool(r.json().get("existsWhatsapp"))
 
 
+CACHE_DAYS = 7
+MSG = {"invalid": "Invalid number", "landline": "Landline — no WhatsApp",
+       "on_whatsapp": "On WhatsApp — receipt will be sent", "not_on_whatsapp": "Not on WhatsApp — receipt won't be sent",
+       "dry_run": "Valid format — WhatsApp not checked (no API key)", "error": "Couldn't verify WhatsApp right now"}
+
+
+def classify(phone):
+    """Format only (no network): (number|None, 'ok'|'invalid'|'landline')."""
+    num = wa_number(phone)
+    if num:
+        return num, "ok"
+    d = re.sub(r"\D", "", phone or "")
+    if d.startswith("0") and not d.startswith("03") and len(d) >= 9:
+        d = "92" + d[1:]
+    if d.startswith("92") and not d.startswith("923") and 10 <= len(d) <= 12:
+        return None, "landline"
+    return None, "invalid"
+
+
+def lookup(phone, cached_only=False):
+    """Is this a valid WhatsApp account? Answers are cached per number so WhatsApp is asked once."""
+    num, fmt = classify(phone)
+    out = {"phone": phone, "number": num}
+    if fmt != "ok":
+        return {**out, "status": fmt, "message": MSG[fmt], "cached": False}
+    row = db.one(f"SELECT exists_wa, checked_at FROM wa_checks WHERE number=%s AND exists_wa IS NOT NULL "
+                 f"AND checked_at > now() - interval '{CACHE_DAYS} days'", (num,))
+    if row:
+        st = "on_whatsapp" if row["exists_wa"] else "not_on_whatsapp"
+        return {**out, "status": st, "message": MSG[st], "cached": True, "checked_at": str(row["checked_at"])}
+    if cached_only:
+        return {**out, "status": "unknown", "message": "Not checked yet", "cached": False}
+    if not configured():
+        return {**out, "status": "dry_run", "message": MSG["dry_run"], "cached": False}
+    try:
+        if state()["state"] != "authorized":
+            return {**out, "status": "error", "message": "Shop WhatsApp not linked (scan QR in GREEN-API)", "cached": False}
+        exists = check_whatsapp(num)
+    except Exception as e:
+        return {**out, "status": "error", "message": MSG["error"], "detail": str(e)[:200], "cached": False}
+    db.run("""INSERT INTO wa_checks (number, exists_wa, checked_at) VALUES (%s,%s,now())
+              ON CONFLICT (number) DO UPDATE SET exists_wa=EXCLUDED.exists_wa, checked_at=now()""", (num, exists))
+    st = "on_whatsapp" if exists else "not_on_whatsapp"
+    return {**out, "status": st, "message": MSG[st], "cached": False}
+
+
 def _record(order_id, version, phone, status, detail="", provider_id=None):
     db.run("""INSERT INTO deliveries (order_id, version, phone, status, detail, provider_id)
               VALUES (%s,%s,%s,%s,%s,%s)""", (order_id, version, phone, status, detail[:500], provider_id))
@@ -122,8 +168,11 @@ def send_receipt(order_id, lang=None):
     if st != "authorized":
         return done("error", f"WhatsApp instance is '{st}' - link a phone (QR code) in console.green-api.com; receipt not sent")
     try:
-        if not check_whatsapp(num):
-            return done("not_on_whatsapp", f"{num} has no WhatsApp account - receipt not sent")
+        chk = lookup(phone)
+        if chk["status"] == "error":
+            return done("error", chk.get("detail") or chk["message"])
+        if chk["status"] == "not_on_whatsapp":
+            return done("not_on_whatsapp", f"{num} has no WhatsApp account{' (cached check)' if chk['cached'] else ''} - receipt not sent")
         pdf = invoice.build(order_id, lang)
         files = {"file": (f"receipt_order{order_id}_v{ver}_{lang}.pdf", pdf, "application/pdf")}
         caption = re.sub(r"\nInvoice: .*$", "\n📎 Receipt attached", bot.whatsapp_text(order_id))

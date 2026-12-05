@@ -51,6 +51,8 @@ CREATE TABLE IF NOT EXISTS ledger (
 CREATE TABLE IF NOT EXISTS deliveries (
   id SERIAL PRIMARY KEY, order_id INT, version INT, phone TEXT, status TEXT, detail TEXT,
   provider_id TEXT, created_at TIMESTAMPTZ DEFAULT now());
+CREATE TABLE IF NOT EXISTS wa_checks (
+  number TEXT PRIMARY KEY, exists_wa BOOLEAN, checked_at TIMESTAMPTZ DEFAULT now());
 CREATE TABLE IF NOT EXISTS stock_moves (
   id SERIAL PRIMARY KEY, sku TEXT, delta NUMERIC, reason TEXT, order_id INT,
   created_at TIMESTAMPTZ DEFAULT now());
