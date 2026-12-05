@@ -19,9 +19,13 @@ from shop.rules import BASE  # noqa: E402
 app = Flask(__name__)
 UPLOADS = os.path.join(BASE, "uploads")
 os.makedirs(UPLOADS, exist_ok=True)
-db.init()
-if not db.one("SELECT 1 AS x FROM products LIMIT 1"):
-    loader.load_default_files()
+UI_ONLY = os.getenv("UI_ONLY", "").lower() in {"1", "true", "yes"}
+if UI_ONLY:
+    app.logger.warning("UI_ONLY is enabled; skipping database initialization and sample loading.")
+else:
+    db.init()
+    if not db.one("SELECT 1 AS x FROM products LIMIT 1"):
+        loader.load_default_files()
 
 
 def J(rows):

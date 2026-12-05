@@ -3,57 +3,93 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Kiryana Agent 3D</title>
+<title>Kiryana Agent — Store Operations</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;650;700&display=swap" rel="stylesheet">
+<script>
+  const savedTheme = localStorage.getItem("theme");
+  document.documentElement.dataset.theme = savedTheme || (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
+</script>
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-<canvas id="bg3d"></canvas>
-
-<header class="topbar glass">
-  <div class="brand"><div class="cube"><span></span><span></span><span></span><span></span><span></span><span></span></div>
-    <div><b>Kiryana Agent</b><small>WhatsApp orders · live stock · owner control</small></div></div>
-  <span id="waState" class="wa-state" title="WhatsApp receipt sender">WhatsApp: …</span>
-  <nav>
-    <button data-view="chat" class="tab active">💬 Customer Chat</button>
-    <button data-view="dash" class="tab">📊 Owner Dashboard <i id="decBadge" class="badge hidden">0</i></button>
-    <button data-view="trace" class="tab">🧾 Trace</button>
+<aside class="sidebar">
+  <a class="brand" href="/" aria-label="Kiryana Agent home">
+    <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M4 10.5 5.7 4h12.6l1.7 6.5M4 10.5v9h16v-9M4 10.5h16M9 19.5v-6h6v6M8 8h.01M12 8h.01M16 8h.01" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+    <span class="brand-copy"><b>Kiryana Agent</b><small>STORE OPERATIONS</small></span>
+  </a>
+  <div class="nav-label">WORKSPACE</div>
+  <nav aria-label="Main navigation">
+    <button data-view="chat" class="tab nav-item active" aria-current="page">
+      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-5 4v-4.5a2.5 2.5 0 0 1-1-2V5.5Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M8 8h8M8 11.5h5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+      <span class="nav-copy"><b>Chat &amp; orders</b><small>Customer conversations</small></span>
+    </button>
+    <button data-view="dash" class="tab nav-item">
+      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.6"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.6"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.6"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.6"/></svg>
+      <span class="nav-copy"><b>Store overview</b><small>Orders, stock &amp; sales</small></span>
+      <i id="decBadge" class="badge hidden">0</i>
+    </button>
+    <button data-view="trace" class="tab nav-item">
+      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M8 5h12M8 12h12M8 19h12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="4" cy="5" r="1" fill="currentColor"/><circle cx="4" cy="12" r="1" fill="currentColor"/><circle cx="4" cy="19" r="1" fill="currentColor"/></svg>
+      <span class="nav-copy"><b>Activity log</b><small>Messages &amp; decisions</small></span>
+    </button>
   </nav>
-</header>
+  <div class="sidebar-footer">
+    <div class="system-status"><i></i>System live</div>
+    <div class="system-status wa-state" id="waState" title="WhatsApp receipt sender (GREEN-API)"><i></i>WhatsApp: …</div>
+    <button class="theme-toggle" id="themeToggle" type="button" aria-label="Switch to light mode" aria-pressed="true">
+      <svg class="theme-moon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M20 15.2A8.5 8.5 0 0 1 8.8 4 8.5 8.5 0 1 0 20 15.2Z" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <svg class="theme-sun" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="4" stroke="currentColor" stroke-width="1.7"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+      <span id="themeLabel">Dark mode</span>
+      <span class="theme-switch" aria-hidden="true"><i></i></span>
+    </button>
+  </div>
+</aside>
 
 <main id="stage">
   <!-- ================= CHAT VIEW ================= -->
   <section id="view-chat" class="view active">
+    <div class="page-heading">
+      <div><span class="eyebrow">CUSTOMER EXPERIENCE</span><h1>Customer chat</h1><p>Take orders, share updates, and keep every detail in view.</p></div>
+      <span class="page-caption">CHAT SIMULATOR</span>
+    </div>
     <div class="chat-wrap">
-      <div class="phone tilt" id="phone">
+      <div class="phone" id="phone">
         <div class="phone-notch"></div>
         <div class="wa-head">
-          <div class="avatar">🛒</div>
-          <div class="wa-title"><b>Kiryana Store</b><small id="typing">online</small></div>
+          <div class="avatar" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M4 10.5 5.7 4h12.6l1.7 6.5M4 10.5v9h16v-9M4 10.5h16M9 19.5v-6h6v6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+          <div class="wa-title"><b>Kiryana Store</b><small id="typing" aria-live="polite">online</small></div>
           <select id="custSel" title="Send as"></select>
         </div>
         <div class="newnum"><input id="newPhone" placeholder="or type a number e.g. +92-333-0000001"><button id="useNum">Use</button></div>
-        <div class="wa-body" id="chatBody"></div>
+        <div class="wa-body" id="chatBody">
+          <div class="chat-empty" role="status">
+            <div class="empty-orbit" aria-hidden="true"><div class="empty-orb"><svg viewBox="0 0 24 24" fill="none"><rect x="9" y="3" width="6" height="12" rx="3" stroke="currentColor" stroke-width="1.7"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3m-3 0h6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></div></div>
+            <span class="empty-kicker">READY WHEN YOU ARE</span>
+            <h2>Start a conversation</h2>
+            <p>Choose a customer, then send a message, attach a handwritten list, or tap the mic to speak.</p>
+            <button class="empty-cta" id="emptyPractice" type="button">Try a sample message <span aria-hidden="true">→</span></button>
+          </div>
+        </div>
         <div class="wa-input">
-          <label class="icon-btn" title="Photo of handwritten list / voice file"><input type="file" id="fileIn" accept="image/*,audio/*" hidden>📎</label>
+          <label class="icon-btn attach" title="Attach a handwritten list or voice note"><input type="file" id="fileIn" accept="image/*,audio/*" hidden><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m8.5 12.5 6.8-6.8a3.2 3.2 0 0 1 4.5 4.5l-8.6 8.6a5 5 0 0 1-7.1-7.1l8.2-8.2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></label>
           <input id="msgIn" placeholder="Type message… (Urdu / English / Roman Urdu)" autocomplete="off">
-          <button class="icon-btn rec" id="recBtn" title="Hold to record voice note">🎤</button>
-          <button class="icon-btn send" id="sendBtn">➤</button>
+          <button class="icon-btn rec" id="recBtn" type="button" title="Record a voice note" aria-label="Record a voice note" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3" stroke="currentColor" stroke-width="1.7"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3m-3 0h6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></button>
+          <button class="icon-btn send" id="sendBtn" aria-label="Send message"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m4 5 16 7-16 7 3-7-3-7Zm3 7h13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
         </div>
       </div>
 
       <div class="side">
-        <div class="card glass tilt">
-          <h3>Current order</h3>
+        <div class="card glass">
+          <div class="panel-heading"><h2>Current order</h2><span class="panel-kicker">LIVE</span></div>
           <div id="curOrder" class="muted">No order yet for this customer.</div>
         </div>
-        <div class="card glass tilt">
-          <h3>Practice inputs <small class="muted">from data/practice_messages.json</small></h3>
+        <div class="card glass">
+          <div class="panel-heading"><h2>Practice inputs</h2><span class="panel-kicker">SAMPLE MESSAGES</span></div>
           <div id="practice" class="chips"></div>
         </div>
-        <div class="card glass tilt">
-          <h3>Customer memory</h3>
+        <div class="card glass">
+          <div class="panel-heading"><h2>Customer memory</h2><span class="panel-kicker">PROFILE</span></div>
           <div id="custInfo" class="muted">—</div>
         </div>
       </div>
@@ -62,10 +98,14 @@
 
   <!-- ================= DASHBOARD VIEW ================= -->
   <section id="view-dash" class="view">
+    <div class="page-heading">
+      <div><span class="eyebrow">STORE OVERVIEW</span><h1>Owner dashboard</h1><p>Orders, stock, and decisions at a glance.</p></div>
+      <span class="page-caption">UPDATES AUTOMATICALLY</span>
+    </div>
     <div class="kpis" id="kpis"></div>
     <div class="dash-grid">
       <div class="board glass">
-        <h3>Live orders</h3>
+        <div class="panel-heading"><h2>Live orders</h2><span class="panel-kicker">ORDER BOARD</span></div>
         <div class="cols">
           <div class="col" data-st="new"><h4><i class="dot new"></i>New</h4><div class="list"></div></div>
           <div class="col" data-st="needs_clarification"><h4><i class="dot clar"></i>Needs clarification</h4><div class="list"></div></div>
@@ -74,24 +114,24 @@
         </div>
       </div>
       <div class="decisions glass">
-        <h3>⚡ Needs your decision</h3>
+        <div class="panel-heading"><h2>Needs your decision</h2><span class="panel-kicker">ACTION REQUIRED</span></div>
         <div id="decList"></div>
       </div>
       <div class="stock glass">
-        <h3>Live stock <small class="muted">3D · drag to rotate</small></h3>
+        <div class="panel-heading"><h2>Live stock</h2><span class="panel-kicker">STOCK LEVELS</span></div>
         <div id="tower"></div>
         <div id="alerts"></div>
         <table class="stbl" id="stockTbl"></table>
       </div>
       <div class="summary glass">
-        <h3>Daily sales summary</h3>
+        <div class="panel-heading"><h2>Daily sales summary</h2><span class="panel-kicker">TODAY</span></div>
         <div id="sumItems"></div>
-        <h3 style="margin-top:14px">Exports</h3>
+        <h3 class="subheading">Exports</h3>
         <div class="btnrow">
-          <a class="btn" href="/export/ledger.csv">⬇ Sales &amp; credit ledger (CSV)</a>
-          <a class="btn" href="/export/stock.csv">⬇ Updated stock sheet (CSV)</a>
+          <a class="btn ghost" href="/export/ledger.csv">Sales &amp; credit ledger <span>CSV</span></a>
+          <a class="btn ghost" href="/export/stock.csv">Updated stock sheet <span>CSV</span></a>
         </div>
-        <h3 style="margin-top:14px">Load input files <small class="muted">(judging data)</small></h3>
+        <h3 class="subheading">Load input files <small class="muted">(judging data)</small></h3>
         <form id="loadForm" class="loadform">
           <label>Catalog CSV <input type="file" name="catalog" accept=".csv"></label>
           <label>Customers JSON <input type="file" name="customers" accept=".json"></label>
@@ -109,6 +149,10 @@
 
   <!-- ================= TRACE VIEW ================= -->
   <section id="view-trace" class="view">
+    <div class="page-heading">
+      <div><span class="eyebrow">TRANSPARENCY</span><h1>Activity trace</h1><p>Review the steps behind each message and order decision.</p></div>
+      <span class="page-caption">PROCESSING LOG</span>
+    </div>
     <div class="glass trace-wrap">
       <div class="trace-head"><h3>Pipeline trace</h3>
         <span class="muted">steps · extracted JSON · risk flags · token counts (from Gemini usage metadata)</span>

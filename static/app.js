@@ -9,21 +9,31 @@ const post = (u, body) => api(u, { method: "POST", headers: { "Content-Type": "a
 function toast(t) { const el = $("#toast"); el.textContent = t; el.classList.add("show"); clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove("show"), 2600); }
 
 let phone = null, view = "chat", lastMsgId = 0, products = [], busy = false;
+const EMPTY_CHAT = $("#chatBody").innerHTML.trim();
 
-/* ---------------- 3D tilt on cards ---------------- */
-document.addEventListener("pointermove", e => {
-  document.querySelectorAll(".tilt").forEach(el => {
-    const r = el.getBoundingClientRect();
-    if (e.clientX < r.left - 80 || e.clientX > r.right + 80 || e.clientY < r.top - 80 || e.clientY > r.bottom + 80) { el.style.transform = ""; return; }
-    const x = (e.clientX - r.left) / r.width - .5, y = (e.clientY - r.top) / r.height - .5;
-    const k = el.id === "phone" ? 6 : 8;
-    el.style.transform = `rotateY(${x * k}deg) rotateX(${-y * k}deg) translateZ(0)`;
-  });
-});
+function applyTheme(theme) {
+  const dark = theme === "dark";
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  const toggle = $("#themeToggle");
+  toggle.setAttribute("aria-label", `Switch to ${dark ? "light" : "dark"} mode`);
+  toggle.setAttribute("aria-pressed", String(dark));
+  $("#themeLabel").textContent = dark ? "Dark mode" : "Light mode";
+}
+applyTheme(document.documentElement.dataset.theme || "dark");
+$("#themeToggle").onclick = () => {
+  const theme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  localStorage.setItem("theme", theme);
+  applyTheme(theme);
+};
 
 /* ---------------- views ---------------- */
 document.querySelectorAll(".tab").forEach(b => b.onclick = () => {
-  document.querySelectorAll(".tab").forEach(x => x.classList.toggle("active", x === b));
+  document.querySelectorAll(".tab").forEach(x => {
+    const active = x === b;
+    x.classList.toggle("active", active);
+    if (active) x.setAttribute("aria-current", "page");
+    else x.removeAttribute("aria-current");
+  });
   view = b.dataset.view;
   document.querySelectorAll(".view").forEach(v => v.classList.toggle("active", v.id === "view-" + view));
   refresh();
@@ -49,13 +59,19 @@ function renderCustInfo(c) {
 }
 $("#custSel").onchange = () => { phone = $("#custSel").value; lastMsgId = 0; $("#chatBody").innerHTML = ""; loadCustomers(phone); refresh(); };
 $("#useNum").onclick = () => { const v = $("#newPhone").value.trim(); if (!v) return; phone = v; lastMsgId = 0; $("#chatBody").innerHTML = ""; loadCustomers(v); refresh(); };
+$("#chatBody").onclick = e => {
+  if (!e.target.closest("#emptyPractice")) return;
+  const practice = $("#practice");
+  practice.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "center" });
+  practice.querySelector(".chip")?.focus();
+};
 
 /* ---------------- chat ---------------- */
 function bubble(m) {
   const t = new Date(m.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   let media = "";
-  if (m.media && m.kind === "photo") media = `<span class="kind">📷 handwritten list</span><img src="${esc(m.media)}">`;
-  if (m.media && m.kind === "voice") media = `<span class="kind">🎤 voice note</span><audio controls src="${esc(m.media)}"></audio>`;
+  if (m.media && m.kind === "photo") media = `<span class="kind">Handwritten list</span><img src="${esc(m.media)}">`;
+  if (m.media && m.kind === "voice") media = `<span class="kind">Voice note</span><audio controls src="${esc(m.media)}"></audio>`;
   let body = esc(m.body || "").replace(/\/invoice\/(\d+)\.pdf/g, (_, id) =>
     `<a href="#" data-rcpt="${id}" data-lang="en">🧾 Preview receipt</a> · <a href="#" data-rcpt="${id}" data-lang="ur">رسید اردو</a>`);
   body = body.replace(/\*(.+?)\*/g, "<b>$1</b>").replace(/~(.+?)~/g, "<s>$1</s>");
@@ -65,6 +81,10 @@ async function loadChat() {
   if (!phone) return;
   const ms = await api("/api/chat/" + encodeURIComponent(phone));
   const body = $("#chatBody");
+  if (!ms.length) {
+    if (!lastMsgId) body.innerHTML = EMPTY_CHAT;
+    return;
+  }
   const fresh = ms.filter(m => m.id > lastMsgId);
   if (!fresh.length && lastMsgId) return;
   if (!lastMsgId) body.innerHTML = "";
@@ -99,11 +119,9 @@ async function send(text, file) {
   if (file) fd.append("file", file, file.name || "voice.webm");
   const local = { id: 0, direction: "in", kind: file ? (file.type.startsWith("audio") ? "voice" : "photo") : "text", body: text || "", created_at: new Date(), media: file ? URL.createObjectURL(file) : null };
   $("#chatBody").insertAdjacentHTML("beforeend", bubble(local)); typing(true);
-  window.Scene3D.burst(0x5b8cff);
   try { await fetch("/api/message", { method: "POST", body: fd }); } catch (e) { toast("Send failed"); }
   typing(false); busy = false;
   lastMsgId = 0; await loadChat(); loadCustomers(phone);
-  window.Scene3D.burst(0x23d5ab);
   if (view !== "chat") refresh();
 }
 $("#sendBtn").onclick = () => { const t = $("#msgIn").value.trim(); if (!t) return; $("#msgIn").value = ""; send(t); };
@@ -118,10 +136,26 @@ $("#recBtn").onclick = async () => {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     rec = new MediaRecorder(stream); chunks = [];
     rec.ondataavailable = e => chunks.push(e.data);
-    rec.onstop = () => { $("#recBtn").classList.remove("on"); stream.getTracks().forEach(t => t.stop());
+    rec.onstop = () => {
+      const button = $("#recBtn");
+      button.classList.remove("on");
+      button.setAttribute("aria-pressed", "false");
+      button.setAttribute("aria-label", "Record a voice note");
+      button.title = "Record a voice note";
+      $("#typing").classList.remove("listening");
+      $("#typing").textContent = "online";
+      stream.getTracks().forEach(t => t.stop());
       const blob = new Blob(chunks, { type: "audio/webm" }); send(null, new File([blob], "voice.webm", { type: "audio/webm" })); };
-    rec.start(); $("#recBtn").classList.add("on"); toast("Recording… tap 🎤 again to send");
-  } catch (e) { toast("Microphone not available — attach an audio file with 📎"); }
+    rec.start();
+    const button = $("#recBtn");
+    button.classList.add("on");
+    button.setAttribute("aria-pressed", "true");
+    button.setAttribute("aria-label", "Listening. Tap to send voice note");
+    button.title = "Listening — tap to send";
+    $("#typing").classList.add("listening");
+    $("#typing").textContent = "listening";
+    toast("Listening… tap microphone to send");
+  } catch (e) { toast("Microphone not available — attach an audio file"); }
 };
 
 /* practice inputs (read from data file via API) */
@@ -146,9 +180,9 @@ async function loadBoard() {
   products = d.products;
   const s = d.summary;
   const kp = [["k1", "Today's sales", +s.sales, rs, "var(--accent)"], ["k2", "On credit (khata)", +s.credit, rs, "var(--warn)"],
-    ["k3", "Cash", +s.cash, rs, "var(--accent2)"], ["k4", "Orders today", +s.orders, x => Math.round(x), "#b57bff"],
-    ["k5", "LLM tokens (in/out)", +s.tin + +s.tout, x => Math.round(x).toLocaleString(), "#ff7ad9"]];
-  if (!$("#k1")) $("#kpis").innerHTML = kp.map(k => `<div class="kpi glass tilt" style="--c:${k[4]}"><b id="${k[0]}">0</b><span>${k[1]}</span></div>`).join("");
+    ["k3", "Cash", +s.cash, rs, "var(--accent)"], ["k4", "Orders today", +s.orders, x => Math.round(x), "var(--accent)"],
+    ["k5", "LLM tokens (in/out)", +s.tin + +s.tout, x => Math.round(x).toLocaleString(), "var(--accent)"]];
+  if (!$("#k1")) $("#kpis").innerHTML = kp.map(k => `<div class="kpi glass" style="--c:${k[4]}"><b id="${k[0]}">0</b><span>${k[1]}</span></div>`).join("");
   kp.forEach(k => countUp($("#" + k[0]), k[2], k[3]));
 
   document.querySelectorAll(".col").forEach(col => {
@@ -167,7 +201,7 @@ async function loadBoard() {
   document.querySelectorAll(".ocard").forEach(c => c.onclick = async e => {
     const act = e.target.dataset.act;
     if (e.target.tagName === "A" || e.target.dataset.rcpt) return;
-    if (act) { e.stopPropagation(); const r = await post(`/api/orders/${c.dataset.id}/status`, { status: act }); toast(r.ok ? `Order #${c.dataset.id} → ${act}` : r.error); window.Scene3D.burst(0xb57bff); return loadBoard(); }
+    if (act) { e.stopPropagation(); const r = await post(`/api/orders/${c.dataset.id}/status`, { status: act }); toast(r.ok ? `Order #${c.dataset.id} → ${act}` : r.error); window.Scene3D.burst?.(0xb57bff); return loadBoard(); }
     openOrder(c.dataset.id);
   });
 
@@ -186,15 +220,15 @@ async function loadBoard() {
       const card = b.closest(".dec"), id = card.dataset.id, a = b.dataset.a;
       if (a === "view") return openOrder(decs.find(x => x.id == id).order_id);
       const note = card.querySelector("input")?.value || null;
-      card.style.transition = ".5s"; card.style.transform = "rotateX(90deg)"; card.style.opacity = 0;
+      card.style.transition = ".2s"; card.style.transform = "translateY(4px)"; card.style.opacity = 0;
       await post("/api/decisions/" + id, { action: a, note });
-      toast(a === "approve" ? "Approved" : "Rejected"); window.Scene3D.burst(a === "approve" ? 0x23d5ab : 0xff5d73);
+      toast(a === "approve" ? "Approved" : "Rejected");
       loadBoard();
     });
   }
 
   window.Scene3D.setStock(products);
-  $("#alerts").innerHTML = products.filter(p => p.alert).map(p => `<span class="alert ${p.alert}">${p.alert === "out" ? "⛔ OUT" : "⚠ LOW"}: ${esc(p.name)} (${+p.stock} ${p.unit})</span>`).join("");
+  $("#alerts").innerHTML = products.filter(p => p.alert).map(p => `<span class="alert ${p.alert}">${p.alert === "out" ? "OUT OF STOCK" : "LOW STOCK"}: ${esc(p.name)} (${+p.stock} ${p.unit})</span>`).join("");
   const ssig = products.map(p => p.sku + p.stock + p.today_price).join();
   if ($("#stockTbl").dataset.sig !== ssig) {
     $("#stockTbl").dataset.sig = ssig;
@@ -261,7 +295,7 @@ async function openReceipt(id, lang = "en", v = null) {
   $("#rcpt").classList.remove("hidden");
   const p = $(".paper"); p.style.animation = "none"; void p.offsetWidth; p.style.animation = "";
   renderRcpt(false);
-  window.Scene3D.burst(0x5b8cff);
+  window.Scene3D.burst?.(0x5b8cff);
 }
 document.addEventListener("click", e => {
   const t = e.target.closest("[data-rcpt]");
@@ -319,8 +353,8 @@ function refresh() {
 }
 async function loadWaState() {
   try { const s = await api("/api/whatsapp/status"); const el = $("#waState");
-    el.textContent = s.mode === "dry_run" ? "WhatsApp: dry-run (no keys)" : `WhatsApp: ${s.state}`;
-    el.className = "wa-state " + (s.mode === "dry_run" ? "dry" : s.state === "authorized" ? "live" : "");
+    el.innerHTML = "<i></i>" + esc(s.mode === "dry_run" ? "WhatsApp: dry-run (no key)" : `WhatsApp: ${s.state}`);
+    el.className = "system-status wa-state " + (s.mode === "dry_run" ? "dry" : s.state === "authorized" ? "live" : "down");
   } catch (e) {}
 }
 (async () => {
