@@ -397,6 +397,8 @@ nav { display: flex; flex-direction: column; gap: 5px; }
 .icon-btn:hover { color: var(--text); background: var(--surface-soft); border-color: var(--border); }
 .icon-btn.send { color: var(--accent-contrast); background: var(--accent); }
 .icon-btn.send:hover { background: var(--accent-strong); }
+.icon-btn.speak.on { color: var(--accent); background: var(--accent-soft); border-color: var(--accent-border); }
+.icon-btn.speak:disabled { cursor: not-allowed; opacity: .45; }
 .icon-btn.rec { position: relative; width: 44px; height: 44px; color: var(--accent); background: var(--accent-soft); border: 1px solid var(--accent-border); border-radius: 50%; }
 .icon-btn.rec.on { color: #fff; background: var(--bad); border-color: var(--bad); box-shadow: 0 0 0 5px var(--bad-soft); }
 .icon-btn.rec.on::before { position: absolute; inset: -8px; border: 1px solid var(--bad); border-radius: 50%; content: ""; animation: listening-pulse 1.5s ease-out infinite; }
