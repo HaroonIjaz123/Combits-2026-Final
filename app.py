@@ -104,7 +104,13 @@ def uploads(name):
 @app.get("/api/chat/<path:phone>")
 def chat(phone):
     phone = loader.norm_phone(phone)
-    return J(db.q("SELECT * FROM messages WHERE phone=%s ORDER BY id", (phone,)))
+    # per incoming message: tokens and time of its Gemini call (0 calls = answered by code)
+    return J(db.q("""SELECT m.*, t.tok_in, t.tok_out, t.llm_ms, t.llm_calls FROM messages m
+                     LEFT JOIN (SELECT message_id, SUM(tokens_in) AS tok_in, SUM(tokens_out) AS tok_out,
+                                       SUM(ms) FILTER (WHERE tokens_in > 0) AS llm_ms,
+                                       COUNT(*) FILTER (WHERE tokens_in > 0) AS llm_calls
+                                FROM traces GROUP BY message_id) t ON t.message_id = m.id
+                     WHERE m.phone=%s ORDER BY m.id""", (phone,)))
 
 
 @app.get("/api/practice")

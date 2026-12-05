@@ -159,7 +159,13 @@ function bubble(m) {
   let body = esc(m.body || "").replace(/\/invoice\/(\d+)\.pdf/g, (_, id) =>
     `<a href="#" data-rcpt="${id}" data-lang="en">🧾 Preview receipt</a> · <a href="#" data-rcpt="${id}" data-lang="ur">رسید اردو</a>`);
   body = body.replace(/\*(.+?)\*/g, "<b>$1</b>").replace(/~(.+?)~/g, "<s>$1</s>");
-  return `<div class="msg ${m.direction}">${media}${m.kind !== "text" && m.body ? `<span class="kind">transcript:</span>` : ""}${body}<time>${t}</time></div>`;
+  let tok = "";
+  if (m.direction === "in" && m.id) {
+    tok = +m.llm_calls > 0
+      ? `<span class="tok-chip" title="Tokens used by this message's Gemini call">Gemini · ${(+m.tok_in).toLocaleString()} in / ${(+m.tok_out).toLocaleString()} out tokens · ${(m.llm_ms / 1000).toFixed(1)} s</span>`
+      : `<span class="tok-chip code" title="Answered by code, no Gemini call">No Gemini call · handled by code · 0 tokens</span>`;
+  }
+  return `<div class="msg ${m.direction}">${media}${m.kind !== "text" && m.body ? `<span class="kind">transcript:</span>` : ""}${body}<time>${t}</time>${tok}</div>`;
 }
 async function loadChat() {
   if (!phone) return;
