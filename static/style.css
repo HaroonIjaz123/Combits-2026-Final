@@ -1050,3 +1050,11 @@ nav { display: flex; flex-direction: column; gap: 5px; }
 /* chat bubble: the time sits inside the bubble on its own line, so short messages ("2 kg") never clip it */
 .msg { min-width: 84px; padding-bottom: 8px !important; }
 .msg time { position: static !important; display: block; margin-top: 4px; text-align: right; white-space: nowrap; line-height: 1; }
+
+/* live orders board: each column scrolls on its own when orders pile up */
+.cols .col { display: flex; flex-direction: column; max-height: 560px; }
+.cols .col .list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-right: 4px;
+  scrollbar-width: thin; scrollbar-color: var(--accent) transparent; }
+.cols .col .list::-webkit-scrollbar { width: 8px; }
+.cols .col .list::-webkit-scrollbar-thumb { background: var(--accent); border-radius: 8px; }
+.cols .col .list::-webkit-scrollbar-track { background: transparent; }
