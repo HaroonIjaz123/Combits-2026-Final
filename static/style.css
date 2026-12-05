@@ -151,8 +151,9 @@ h3 small { font-size: 12px; font-weight: 400; }
   background: var(--accent-soft);
   border: 1px solid var(--accent-border);
   border-radius: 11px;
+  overflow: hidden;
 }
-.brand-mark svg { width: 21px; height: 21px; }
+.brand-mark img { width: 44px; height: 44px; object-fit: cover; }
 .brand-copy b { display: block; font-size: 14px; font-weight: 600; letter-spacing: -.025em; }
 .brand-copy small { display: block; margin-top: 3px; color: var(--subtle); font-size: 9px; font-weight: 600; letter-spacing: .12em; }
 nav { display: flex; flex-direction: column; gap: 5px; }
