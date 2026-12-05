@@ -1046,3 +1046,7 @@ nav { display: flex; flex-direction: column; gap: 5px; }
 /* stock table scrolls inside its card */
 .stbl-wrap { max-height: 430px; overflow: auto; border-radius: 10px; scrollbar-color: var(--accent) var(--surface-soft); }
 .stbl-wrap .stbl th { position: sticky; top: 0; z-index: 1; background: var(--surface-raised, var(--surface)); }
+
+/* chat bubble: the time sits inside the bubble on its own line, so short messages ("2 kg") never clip it */
+.msg { min-width: 84px; padding-bottom: 8px !important; }
+.msg time { position: static !important; display: block; margin-top: 4px; text-align: right; white-space: nowrap; line-height: 1; }
