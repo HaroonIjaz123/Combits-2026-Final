@@ -13,7 +13,7 @@ load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
 
 from flask import Flask, Response, jsonify, render_template, request, send_file  # noqa: E402
 
-from shop import bot, db, engine as E, invoice, loader  # noqa: E402
+from shop import bot, db, engine as E, invoice, loader, whatsapp  # noqa: E402
 from shop.rules import BASE  # noqa: E402
 
 app = Flask(__name__)
@@ -117,7 +117,9 @@ def customers():
 # ---------------------------------------------------------------- owner dashboard
 @app.get("/api/board")
 def board():
-    orders = db.q("""SELECT o.*, c.name AS customer FROM orders o LEFT JOIN customers c ON c.phone=o.phone
+    orders = db.q("""SELECT o.*, c.name AS customer,
+                     (SELECT status FROM deliveries d WHERE d.order_id=o.id ORDER BY d.id DESC LIMIT 1) AS wa_status
+                     FROM orders o LEFT JOIN customers c ON c.phone=o.phone
                      WHERE o.history=false AND o.status<>'cancelled' ORDER BY o.updated_at DESC""")
     prods = E.products()
     for p in prods:
@@ -144,7 +146,19 @@ def order(oid):
     if not o:
         return jsonify({"error": "not found"}), 404
     vers = db.q("SELECT * FROM order_versions WHERE order_id=%s ORDER BY version", (oid,))
-    return J({"order": o, "versions": vers, "whatsapp": bot.whatsapp_text(oid) if o["version"] else None})
+    dels = db.q("SELECT * FROM deliveries WHERE order_id=%s ORDER BY id DESC", (oid,))
+    return J({"order": o, "versions": vers, "whatsapp": bot.whatsapp_text(oid) if o["version"] else None,
+              "deliveries": dels})
+
+
+@app.post("/api/orders/<int:oid>/send-receipt")
+def resend_receipt(oid):
+    return jsonify(whatsapp.send_receipt(oid, (request.get_json(silent=True) or {}).get("lang")))
+
+
+@app.get("/api/whatsapp/status")
+def wa_status():
+    return jsonify(whatsapp.state())
 
 
 @app.post("/api/orders/<int:oid>/status")

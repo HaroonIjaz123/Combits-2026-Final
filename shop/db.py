@@ -48,13 +48,16 @@ CREATE TABLE IF NOT EXISTS ledger (
   id SERIAL PRIMARY KEY, day DATE DEFAULT CURRENT_DATE, phone TEXT, order_id INT,
   kind TEXT, payment TEXT, amount NUMERIC, balance_after NUMERIC, note TEXT,
   created_at TIMESTAMPTZ DEFAULT now());
+CREATE TABLE IF NOT EXISTS deliveries (
+  id SERIAL PRIMARY KEY, order_id INT, version INT, phone TEXT, status TEXT, detail TEXT,
+  provider_id TEXT, created_at TIMESTAMPTZ DEFAULT now());
 CREATE TABLE IF NOT EXISTS stock_moves (
   id SERIAL PRIMARY KEY, sku TEXT, delta NUMERIC, reason TEXT, order_id INT,
   created_at TIMESTAMPTZ DEFAULT now());
 """
 
 TABLES = ["products", "daily_prices", "customers", "orders", "order_versions", "messages",
-          "conversations", "decisions", "corrections", "traces", "ledger", "stock_moves"]
+          "conversations", "decisions", "corrections", "traces", "ledger", "stock_moves", "deliveries"]
 
 
 def url():

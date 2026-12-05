@@ -61,3 +61,25 @@ trace view) and checks every reply. **It resets the data to the sample files fir
 ```
 
 Report with screenshots: `tests/output/report.html`; downloaded invoices/CSVs: `tests/output/downloads/`.
+
+## WhatsApp receipts (GREEN-API)
+
+After an order is confirmed (v1) or edited (v2), the receipt PDF is sent automatically to the customer's WhatsApp
+— **only if the number is a valid WhatsApp account**:
+
+1. number format check (Pakistani mobile `923XXXXXXXXX`) → otherwise `invalid_number`, not sent
+2. GREEN-API `checkWhatsapp` → `not_on_whatsapp`, not sent
+3. GREEN-API `sendFileByUpload` (PDF + confirmation text as caption) → `sent`
+
+Every attempt is stored in `deliveries`, shown as a badge on the order and in the Trace tab; the order popup has
+**Send receipt** buttons for a manual resend. Add to `.env` (values from console.green-api.com, instance → API):
+
+```
+GREEN_API_URL=https://XXXX.api.greenapi.com
+GREEN_API_MEDIA_URL=https://XXXX.media.greenapi.com
+GREEN_API_INSTANCE=<idInstance>
+GREEN_API_TOKEN=<apiTokenInstance>
+RECEIPT_LANG=en
+```
+
+Without these keys it runs in dry-run mode (logs what it would send).

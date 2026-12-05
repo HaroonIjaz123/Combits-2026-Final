@@ -152,6 +152,16 @@ nav { display: flex; gap: 6px; flex-wrap: wrap; }
 .x { position: absolute; right: 12px; top: 10px; background: none; border: 0; color: var(--text); font-size: 18px; cursor: pointer; }
 .modal select { background: rgba(0,0,0,.3); color: var(--text); border: 1px solid var(--glass-b); border-radius: 6px; font: inherit; font-size: 12px; padding: 3px; }
 .wa-preview { background: var(--wa-out); padding: 10px; border-radius: 10px; white-space: pre-wrap; font-size: 13px; }
+/* whatsapp delivery */
+.wa-state { font-size: 12px; padding: 4px 10px; border-radius: 10px; border: 1px solid var(--glass-b); color: var(--muted); }
+.wa-state.live { color: var(--accent2); border-color: rgba(35,213,171,.5); }
+.wa-state.dry { color: var(--warn); }
+.wab { font-size: 11px; padding: 1px 7px; border-radius: 8px; margin-left: 4px; white-space: nowrap; }
+.wab.sent { background: rgba(35,213,171,.2); color: var(--accent2); }
+.wab.dry_run { background: rgba(255,181,71,.18); color: var(--warn); }
+.wab.not_on_whatsapp, .wab.invalid_number, .wab.error { background: rgba(255,93,115,.2); color: #ffb3c0; }
+.dl { font-size: 12px; padding: 5px 0; border-bottom: 1px dashed rgba(255,255,255,.08); }
+
 /* receipt preview */
 #rcpt { z-index: 55; }
 .rcpt-card { width: min(980px, 100%); height: min(92vh, 1100px); display: flex; flex-direction: column; padding: 12px; animation: flipIn .55s cubic-bezier(.2,.8,.2,1); }

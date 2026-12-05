@@ -1,4 +1,7 @@
 const $ = s => document.querySelector(s);
+const WA = { sent: "📤 WhatsApp sent", dry_run: "🧪 WhatsApp dry-run", not_on_whatsapp: "⚠ not on WhatsApp — not sent",
+  invalid_number: "⚠ invalid number — not sent", error: "⚠ WhatsApp error" };
+const waBadge = s => s ? `<span class="wab ${s}">${WA[s] || s}</span>` : "";
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const rs = x => "Rs " + Number(x || 0).toLocaleString(undefined, { maximumFractionDigits: 2 });
 const api = (u, o = {}) => fetch(u, o).then(r => r.json());
@@ -79,6 +82,7 @@ async function loadCurOrder(oid) {
     ${(o.lines || []).map(l => `<div class="line ${l.removed ? "removed" : l.changed ? "changed" : ""}"><span>${esc(l.display || "?")} ${esc(l.name || l.raw_item || "")}${l.prev ? ` <small class="muted">(was ${esc(l.prev.display)})</small>` : ""}</span><b>${l.amount != null ? rs(l.removed ? 0 : l.amount) : "…"}</b></div>`).join("")}
     <div class="tot"><span>Total</span><span>${rs(o.total)}</span></div>
     <div class="muted" style="font-size:12px">${esc(o.payment)} · delivery ${esc(o.delivery)}</div>
+    ${d.deliveries && d.deliveries[0] ? `<div style="margin-top:6px">${waBadge(d.deliveries[0].status)} <small class="muted">${esc(d.deliveries[0].detail)}</small></div>` : ""}
     ${o.version ? `<div class="btnrow"><button class="btn sm" data-rcpt="${o.id}" data-lang="en">🧾 Preview receipt</button><a class="btn sm ghost" href="/invoice/${o.id}.pdf?lang=en&dl=1">⬇ PDF EN</a><a class="btn sm ghost" href="/invoice/${o.id}.pdf?lang=ur&dl=1">⬇ PDF اردو</a></div>` : ""}`;
 }
 function typing(on) {
@@ -150,12 +154,12 @@ async function loadBoard() {
   document.querySelectorAll(".col").forEach(col => {
     const list = col.querySelector(".list");
     const os = d.orders.filter(o => o.status === col.dataset.st);
-    const sig = os.map(o => o.id + ":" + o.version + ":" + o.updated_at).join("|");
+    const sig = os.map(o => o.id + ":" + o.version + ":" + o.updated_at + ":" + o.wa_status).join("|");
     if (list.dataset.sig === sig) return; list.dataset.sig = sig;
     list.innerHTML = os.map(o => `<div class="ocard" data-id="${o.id}">
       <div class="top"><span>#${o.id} ${esc(o.customer || o.phone)}</span>${o.version > 1 ? `<span class="ver">v${o.version} edited</span>` : ""}</div>
       <div class="muted">${(o.lines || []).filter(l => !l.removed).map(l => esc((l.display || "") + " " + (l.name || l.raw_item || ""))).join(", ")}</div>
-      <div class="amt">${rs(o.total)} <small class="muted">${esc(o.payment)}</small></div>
+      <div class="amt">${rs(o.total)} <small class="muted">${esc(o.payment)}</small></div>${waBadge(o.wa_status)}
       <div class="btnrow">${o.status === "new" ? `<button class="btn sm" data-act="packed">📦 Mark packed</button>` : ""}
         ${o.status === "packed" ? `<button class="btn sm ok" data-act="delivered">🚚 Delivered</button>` : ""}
         ${o.version ? `<button class="btn sm ghost" data-rcpt="${o.id}" data-lang="en">🧾 Receipt</button>` : ""}</div></div>`).join("") || `<div class="muted" style="font-size:12px">—</div>`;
@@ -221,7 +225,14 @@ async function openOrder(id) {
     ${d.versions.length ? `<h3 style="margin-top:14px">Versions</h3>` + d.versions.map(v => `<div class="line"><span>v${v.version} · ${rs(v.total)} ${(v.changes || []).length ? "· " + esc(v.changes.join("; ")) : ""}</span>
       <span><button class="btn sm ghost" data-rcpt="${o.id}" data-lang="en" data-v="${v.version}">🧾 EN</button> <button class="btn sm ghost" data-rcpt="${o.id}" data-lang="ur" data-v="${v.version}">🧾 اردو</button></span></div>`).join("") : ""}
     ${d.whatsapp ? `<h3 style="margin-top:14px">WhatsApp confirmation</h3><div class="wa-preview">${esc(d.whatsapp)}</div>
-      <div class="btnrow"><button class="btn sm" id="copyWa">Copy</button></div>` : ""}`;
+      <div class="btnrow"><button class="btn sm" id="copyWa">Copy</button>
+        <button class="btn sm ok" data-send="en">📤 Send receipt (EN)</button><button class="btn sm ghost" data-send="ur">📤 اردو</button></div>
+      <h3 style="margin-top:14px">WhatsApp receipt deliveries</h3>
+      ${(d.deliveries || []).map(x => `<div class="dl">${waBadge(x.status)} v${x.version} · ${new Date(x.created_at).toLocaleTimeString()} · <span class="muted">${esc(x.detail)}</span></div>`).join("") || `<div class="muted">No delivery attempts yet.</div>`}` : ""}`;
+  document.querySelectorAll("#modalBody [data-send]").forEach(b => b.onclick = async () => {
+    b.disabled = true; const r = await post(`/api/orders/${o.id}/send-receipt`, { lang: b.dataset.send });
+    toast(WA[r.status] || r.status); openOrder(o.id); loadBoard();
+  });
   $("#modal").classList.remove("hidden");
   $("#copyWa") && ($("#copyWa").onclick = () => { navigator.clipboard.writeText(d.whatsapp); toast("Copied"); });
   document.querySelectorAll("#modalBody select").forEach(s => s.onchange = async () => {
@@ -306,7 +317,14 @@ function refresh() {
   if (view === "dash") loadBoard();
   if (view === "trace") loadTrace();
 }
+async function loadWaState() {
+  try { const s = await api("/api/whatsapp/status"); const el = $("#waState");
+    el.textContent = s.mode === "dry_run" ? "WhatsApp: dry-run (no keys)" : `WhatsApp: ${s.state}`;
+    el.className = "wa-state " + (s.mode === "dry_run" ? "dry" : s.state === "authorized" ? "live" : "");
+  } catch (e) {}
+}
 (async () => {
+  loadWaState(); setInterval(loadWaState, 30000);
   await loadCustomers();
   loadPractice(); loadChat(); loadBoard();
   setInterval(() => { if (!busy) { if (view === "chat") loadChat(); if (view === "dash") loadBoard(); } api("/api/board").then(d => { $("#decBadge").textContent = d.decisions.length; $("#decBadge").classList.toggle("hidden", !d.decisions.length); }); }, 3000);

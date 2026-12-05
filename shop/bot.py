@@ -5,7 +5,7 @@ import hashlib
 import re
 import time
 
-from . import ai, db, engine as E
+from . import ai, db, engine as E, whatsapp
 from .loader import norm_phone
 from .rules import RULES
 
@@ -695,7 +695,9 @@ def confirm(phone, cust, state, mid, owner_approved=False):
     set_state(phone, {})
     if mid:
         trace(mid, phone, "8. confirmed (code: stock, billing, ledger)", {"order_id": oid, "total": total, "payment": pay})
-    return [say(phone, whatsapp_text(oid), oid)]
+    out = [say(phone, whatsapp_text(oid), oid)]
+    whatsapp.queue_receipt(oid)  # receipt PDF -> customer's WhatsApp, only if it is a valid account
+    return out
 
 
 def credit_request(phone, cust, amount, oid, mid, what):
@@ -889,6 +891,7 @@ def apply_edits(oid, edits, mid=None):
         trace(mid, phone, "edit applied (affected lines only)", {"order_id": oid, "version": ver, "changes": changes,
                                                                   "problems": problems, "new_total": total})
     out = [say(phone, whatsapp_text(oid), oid)]
+    whatsapp.queue_receipt(oid)  # highlighted v2 receipt
     if problems:
         out.append(say(phone, "Note: " + "; ".join(problems), oid))
     return out
