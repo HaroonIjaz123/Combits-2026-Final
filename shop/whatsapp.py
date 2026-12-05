@@ -64,9 +64,24 @@ def state():
         return {"mode": "live", "state": f"error: {e}"}
 
 
+class SendBlocked(Exception):
+    pass
+
+
+def _explain(r):
+    if r.status_code == 466:
+        return "GREEN-API free plan limit reached (Developer plan: 3 chats per month) - upgrade or use an allowed number"
+    if r.status_code in (401, 403):
+        return "GREEN-API rejected the instance id/token - check .env"
+    if "notAuthorized" in r.text or "not authorized" in r.text.lower():
+        return "WhatsApp not linked to the instance yet - scan the QR code in console.green-api.com"
+    return f"HTTP {r.status_code}: {r.text[:200]}"
+
+
 def check_whatsapp(number):
     r = requests.post(_u("checkWhatsapp"), json={"phoneNumber": int(number)}, timeout=TIMEOUT)
-    r.raise_for_status()
+    if r.status_code != 200:
+        raise SendBlocked(_explain(r))
     return bool(r.json().get("existsWhatsapp"))
 
 
@@ -103,6 +118,9 @@ def send_receipt(order_id, lang=None):
         return done("invalid_number", f"'{phone}' is not a valid mobile number - receipt not sent")
     if not configured():
         return done("dry_run", f"would check {num} on WhatsApp and send receipt v{ver} ({lang}) - GREEN_API_* not set")
+    st = state()["state"]
+    if st != "authorized":
+        return done("error", f"WhatsApp instance is '{st}' - link a phone (QR code) in console.green-api.com; receipt not sent")
     try:
         if not check_whatsapp(num):
             return done("not_on_whatsapp", f"{num} has no WhatsApp account - receipt not sent")
@@ -113,8 +131,10 @@ def send_receipt(order_id, lang=None):
                 "fileName": f"receipt_order{order_id}_v{ver}_{lang}.pdf"}
         r = requests.post(_u("sendFileByUpload", media=True), data=data, files=files, timeout=60)
         if r.status_code != 200:
-            return done("error", f"HTTP {r.status_code}: {r.text[:200]}")
+            return done("error", _explain(r))
         return done("sent", f"receipt v{ver} ({lang}) sent to {num}", r.json().get("idMessage"))
+    except SendBlocked as e:
+        return done("error", str(e))
     except Exception as e:
         return done("error", str(e)[:300])
 
