@@ -13,7 +13,7 @@ load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
 
 from flask import Flask, Response, jsonify, render_template, request, send_file  # noqa: E402
 
-from shop import bot, db, engine as E, invoice, loader, verify, whatsapp  # noqa: E402
+from shop import bot, db, engine as E, invoice, loader, report, verify, whatsapp  # noqa: E402
 from shop.rules import BASE  # noqa: E402
 
 app = Flask(__name__)
@@ -126,8 +126,11 @@ def board():
                      FROM orders o LEFT JOIN customers c ON c.phone=o.phone
                      WHERE o.history=false AND o.status<>'cancelled' ORDER BY o.updated_at DESC""")
     prods = E.products()
+    sold = E.sold_today()
     for p in prods:
         p["alert"] = E.low_stock(p)
+        p["sold_today"] = sold.get(p["sku"], 0.0)
+        p["days_left"] = round(p["stock"] / p["sold_today"], 1) if p["sold_today"] > 0 else None
     today = db.one("""SELECT COUNT(DISTINCT order_id) AS orders, COALESCE(SUM(amount),0) AS sales,
                       COALESCE(SUM(amount) FILTER (WHERE payment='credit'),0) AS credit,
                       COALESCE(SUM(amount) FILTER (WHERE payment='cash'),0) AS cash
@@ -216,13 +219,55 @@ def decide(did):
     return J(bot.owner_resolve(did, b.get("action", "approve"), b.get("note")))
 
 
+def _num_arg(v, name):
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        raise ValueError(f"{name} must be a number")
+    if x < 0:
+        raise ValueError(f"{name} can't be negative")
+    return x
+
+
+@app.post("/api/stock/<sku>/restock")
+def stock_restock(sku):
+    """Add delivered quantity (instead of overwriting). Raises the 'full' level if the shelf now holds more."""
+    try:
+        qty = _num_arg((request.get_json(silent=True) or {}).get("qty"), "Quantity")
+    except ValueError as e:
+        return jsonify({"ok": False, "error": str(e)}), 400
+    if qty <= 0:
+        return jsonify({"ok": False, "error": "Quantity must be more than 0"}), 400
+    with db.conn() as c:
+        r = c.execute("""UPDATE products SET stock=stock+%s, full_level=GREATEST(COALESCE(full_level,0), stock+%s), updated_at=now()
+                         WHERE sku=%s RETURNING stock""", (qty, qty, sku)).fetchone()
+        if not r:
+            return jsonify({"ok": False, "error": "Unknown SKU"}), 404
+        c.execute("INSERT INTO stock_moves (sku, delta, reason) VALUES (%s,%s,'restock')", (sku, qty))
+    return jsonify({"ok": True, "stock": float(r["stock"])})
+
+
+@app.get("/api/stock/<sku>/history")
+def stock_history(sku):
+    return J(db.q("SELECT * FROM stock_moves WHERE sku=%s ORDER BY id DESC LIMIT 40", (sku,)))
+
+
 @app.post("/api/stock/<sku>")
 def stock_update(sku):
-    b = request.json
+    b = request.get_json(silent=True) or {}
+    try:
+        for k, label in (("stock", "Stock"), ("price", "Price"), ("reorder", "Reorder level")):
+            if b.get(k) is not None:
+                b[k] = _num_arg(b[k], label)
+    except ValueError as e:
+        return jsonify({"ok": False, "error": str(e)}), 400
     with db.conn() as c:
+        if b.get("reorder") is not None:
+            c.execute("UPDATE products SET reorder_level=%s WHERE sku=%s", (b["reorder"], sku))
         if b.get("stock") is not None:
             cur = c.execute("SELECT stock FROM products WHERE sku=%s", (sku,)).fetchone()
-            c.execute("UPDATE products SET stock=%s, updated_at=now() WHERE sku=%s", (b["stock"], sku))
+            c.execute("""UPDATE products SET stock=%s, full_level=GREATEST(COALESCE(full_level,0), %s), updated_at=now()
+                         WHERE sku=%s""", (b["stock"], b["stock"], sku))
             c.execute("INSERT INTO stock_moves (sku, delta, reason) VALUES (%s,%s,'owner stock update')",
                       (sku, float(b["stock"]) - float(cur["stock"])))
         if b.get("price") is not None:
@@ -278,6 +323,15 @@ def csv_response(rows, header, name):
     w.writerow(header)
     w.writerows(rows)
     return Response(buf.getvalue(), mimetype="text/csv", headers={"Content-Disposition": f"attachment; filename={name}"})
+
+
+@app.get("/report/stock-sales.pdf")
+def report_pdf():
+    """Current stock + the day's sales with customers, items, quantity and price."""
+    day = request.args.get("day") or str(date.today())
+    pdf = report.build(day)
+    return Response(pdf, mimetype="application/pdf", headers={
+        "Content-Disposition": f"{'attachment' if request.args.get('dl') else 'inline'}; filename=stock_sales_report_{day}.pdf"})
 
 
 @app.get("/export/stock.csv")

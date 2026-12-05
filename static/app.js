@@ -317,22 +317,90 @@ async function loadBoard() {
   }
 
   window.Scene3D.setStock(products);
-  $("#alerts").innerHTML = products.filter(p => p.alert).map(p => `<span class="alert ${p.alert}">${p.alert === "out" ? "OUT OF STOCK" : "LOW STOCK"}: ${esc(p.name)} (${+p.stock} ${p.unit})</span>`).join("");
-  const ssig = products.map(p => p.sku + p.stock + p.today_price).join();
-  if ($("#stockTbl").dataset.sig !== ssig) {
-    $("#stockTbl").dataset.sig = ssig;
-    $("#stockTbl").innerHTML = `<tr><th>SKU</th><th>Item</th><th>Stock</th><th>Today Rs</th><th></th></tr>` + products.map(p => `<tr data-sku="${p.sku}">
-      <td>${p.sku}</td><td>${esc(p.name)}<br><small class="muted">${esc(p.bulk_rule || "")}</small></td>
-      <td><input value="${+p.stock}" data-f="stock"> ${p.unit}</td><td><input value="${+p.today_price}" data-f="price"></td>
-      <td><button class="btn sm ghost">Save</button></td></tr>`).join("");
-    document.querySelectorAll("#stockTbl button").forEach(b => b.onclick = async () => {
-      const tr = b.closest("tr"), body = {};
-      tr.querySelectorAll("input").forEach(i => body[i.dataset.f] = parseFloat(i.value));
-      await post("/api/stock/" + tr.dataset.sku, body); toast("Stock / daily price updated"); $("#stockTbl").dataset.sig = ""; loadBoard();
-    });
-  }
+  const cnt = k => products.filter(p => k === "all" || p.alert === k).length;
+  $("#fAll").textContent = cnt("all"); $("#fLow").textContent = cnt("low"); $("#fOut").textContent = cnt("out");
+  $("#shelfSummary").textContent = "Stock levels: " + products.map(p =>
+    `${p.name} ${fmtQ(p.stock)} of ${fmtQ(p.full)} ${p.unit}${p.alert ? " (" + (p.alert === "out" ? "out of stock" : "low") + ")" : ""}`).join("; ");
+  $("#alerts").innerHTML = products.filter(p => p.alert).map(p => `<span class="alert ${p.alert}">${p.alert === "out" ? "OUT OF STOCK" : "LOW STOCK"}: ${esc(p.name)} (${fmtQ(p.stock)} ${p.unit})</span>`).join("");
+  renderStockTable();
   const max = Math.max(1, ...s.items.map(i => +i.amount));
   $("#sumItems").innerHTML = s.items.map(i => `<div style="margin:6px 0"><div class="line" style="border:0;padding:0"><span>${esc(i.name)}</span><b>${rs(i.amount)}</b></div><div class="bar" style="width:${i.amount / max * 100}%"></div></div>`).join("") || `<div class="muted">No sales yet today.</div>`;
+}
+
+/* ---------------- stock & sales PDF report ---------------- */
+(() => {
+  const d = $("#reportDay"); if (!d) return;
+  const today = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  d.value = today; d.max = today;
+  const upd = () => { const q = "day=" + encodeURIComponent(d.value || today);
+    $("#reportView").href = "/report/stock-sales.pdf?" + q; $("#reportDl").href = "/report/stock-sales.pdf?dl=1&" + q; };
+  d.onchange = upd; upd();
+})();
+
+/* ---------------- live stock: table, filters, product popup ---------------- */
+const fmtQ = x => { x = +x; return x === Math.round(x) ? String(x) : x.toFixed(2).replace(/0$/, ""); };
+const stStatus = p => p.alert === "out" ? ["out", "Out"] : p.alert === "low" ? ["low", "Low"] : ["ok", "OK"];
+function renderStockTable() {
+  const tbl = $("#stockTbl");
+  const ssig = products.map(p => [p.sku, p.stock, p.today_price, p.reorder, p.alert].join(":")).join();
+  if (tbl.dataset.sig === ssig) return;
+  if (tbl.contains(document.activeElement) && document.activeElement.tagName === "INPUT") { tbl.dataset.pending = "1"; return; }  // don't wipe what the owner is typing
+  tbl.dataset.sig = ssig; tbl.dataset.pending = "";
+  tbl.innerHTML = `<tr><th>SKU</th><th>Item</th><th>Stock</th><th>Reorder at</th><th>Today Rs</th><th>Status</th><th></th></tr>` + products.map(p => {
+    const [cls, label] = stStatus(p);
+    return `<tr data-sku="${p.sku}">
+      <td>${p.sku}</td><td>${esc(p.name)}<br><small class="muted">${esc(p.bulk_rule || "")}${p.daily_price != null ? " · today's price override" : ""}</small></td>
+      <td><input type="number" min="0" step="any" value="${fmtQ(p.stock)}" data-f="stock" aria-label="Stock of ${esc(p.name)}"> ${p.unit}</td>
+      <td><input type="number" min="0" step="any" value="${fmtQ(p.reorder)}" data-f="reorder" aria-label="Reorder level of ${esc(p.name)}"></td>
+      <td><input type="number" min="0" step="any" value="${fmtQ(p.today_price)}" data-f="price" aria-label="Today's price of ${esc(p.name)}"></td>
+      <td><span class="st ${cls}">${label}</span></td>
+      <td><button class="btn sm ghost" data-a="save">Save</button> <button class="btn sm ghost" data-a="more">+ Restock</button></td></tr>`;
+  }).join("");
+  tbl.querySelectorAll("input").forEach(i => i.oninput = () => i.classList.toggle("bad", i.value === "" || +i.value < 0));
+  tbl.querySelectorAll("button").forEach(b => b.onclick = async () => {
+    const tr = b.closest("tr");
+    if (b.dataset.a === "more") return openStock(tr.dataset.sku);
+    const body = {}; let bad = false;
+    tr.querySelectorAll("input").forEach(i => { const v = i.value.trim(); if (v === "" || isNaN(+v) || +v < 0) { i.classList.add("bad"); bad = true; } else body[i.dataset.f] = +v; });
+    if (bad) return toast("Enter a number of 0 or more");
+    const r = await post("/api/stock/" + tr.dataset.sku, body);
+    if (r.ok === false) return toast(r.error);
+    toast(`${tr.dataset.sku} saved`); document.activeElement.blur(); tbl.dataset.sig = ""; loadBoard();
+  });
+}
+$("#stockTbl").addEventListener("focusout", () => setTimeout(() => { if ($("#stockTbl").dataset.pending && !$("#stockTbl").contains(document.activeElement)) { $("#stockTbl").dataset.sig = ""; renderStockTable(); } }, 50));
+document.querySelectorAll(".shelf-filters [data-f]").forEach(b => b.onclick = () => {
+  document.querySelectorAll(".shelf-filters [data-f]").forEach(x => x.classList.toggle("on", x === b));
+  window.Scene3D.setFilter?.(b.dataset.f);
+});
+$("#shelfPause").onclick = () => {
+  const p = window.Scene3D.setPaused?.($("#shelfPause").getAttribute("aria-pressed") !== "true");
+  $("#shelfPause").setAttribute("aria-pressed", String(!!p));
+  $("#shelfPause").textContent = p ? "▶" : "❚❚"; $("#shelfPause").setAttribute("aria-label", p ? "Resume motion" : "Pause motion");
+};
+window.Scene3D.onPick?.(sku => openStock(sku));
+async function openStock(sku) {
+  const p = products.find(x => x.sku === sku); if (!p) return;
+  const hist = await api(`/api/stock/${encodeURIComponent(sku)}/history`);
+  const [cls, label] = stStatus(p);
+  $("#modalBody").innerHTML = `<h3>${esc(p.name)} <span class="st ${cls}" style="font-size:12px;padding:2px 8px;border-radius:8px">${label}</span></h3>
+    <div class="line"><span>Stock</span><b>${fmtQ(p.stock)} of ${fmtQ(p.full)} ${p.unit} (${Math.round(p.stock / (p.full || 1) * 100)}%)</b></div>
+    <div class="line"><span>Reorder at</span><b>${fmtQ(p.reorder)} ${p.unit}</b></div>
+    <div class="line"><span>Sold today</span><b>${fmtQ(p.sold_today || 0)} ${p.unit}${p.days_left != null ? ` · about ${fmtQ(p.days_left)} days left` : ""}</b></div>
+    <div class="line"><span>Price today</span><b>${rs(p.today_price)} / ${p.unit}</b></div>
+    <div class="stock-form"><label for="rsQty">Delivered</label><input id="rsQty" type="number" min="0" step="any" placeholder="0"> ${p.unit}
+      <button class="btn sm ok" id="rsBtn">+ Restock</button><span id="rsErr" style="color:var(--bad);font-size:12px"></span></div>
+    <h3 style="margin-top:12px">Stock history</h3>
+    <div class="stock-hist">${hist.map(h => `<div><span>${new Date(h.created_at).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })} · ${esc(h.reason)}</span><b style="color:${+h.delta < 0 ? "var(--bad)" : "#1d9e75"}">${+h.delta > 0 ? "+" : ""}${fmtQ(h.delta)} ${p.unit}</b></div>`).join("") || `<div class="muted">No movements yet.</div>`}</div>`;
+  $("#modal").classList.remove("hidden");
+  $("#rsQty").oninput = () => { $("#rsErr").textContent = ""; };
+  $("#rsBtn").onclick = async () => {
+    const q = +$("#rsQty").value;
+    if (!$("#rsQty").value || isNaN(q) || q <= 0) { $("#rsErr").textContent = "Enter a quantity above 0"; return; }
+    const r = await post(`/api/stock/${encodeURIComponent(sku)}/restock`, { qty: q });
+    if (r.ok === false) { $("#rsErr").textContent = r.error; return; }
+    toast(`${p.sku} restocked +${fmtQ(q)} ${p.unit}`); $("#stockTbl").dataset.sig = ""; await loadBoard(); openStock(sku);
+  };
 }
 
 async function openOrder(id) {
