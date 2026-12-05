@@ -372,7 +372,8 @@ function renderRcpt(anim) {
   document.querySelectorAll("#rcptLang button").forEach(b => b.classList.toggle("on", b.dataset.l === R.lang));
   $("#rcptVer").value = R.v || (R.versions.at(-1)?.version ?? "");
   const cur = R.versions.find(x => x.version == $("#rcptVer").value);
-  $("#rcptFoot").textContent = cur ? `v${cur.version} · ${rs(cur.total)}${(cur.changes || []).length ? " · changes: " + cur.changes.join("; ") : ""}` : "";
+  $("#rcptFoot").innerHTML = cur ? esc(`v${cur.version} · ${rs(cur.total)}${(cur.changes || []).length ? " · changes: " + cur.changes.join("; ") : ""}`)
+    + (cur.verify_url ? ` · <a href="${esc(cur.verify_url)}" target="_blank" rel="noopener">QR verify page ↗</a>` : "") : "";
   if (anim) { const p = $(".paper"); p.classList.remove("swap"); void p.offsetWidth; p.classList.add("swap"); }
 }
 async function openReceipt(id, lang = "en", v = null) {

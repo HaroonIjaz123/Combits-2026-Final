@@ -3,9 +3,10 @@ import os
 import re
 from datetime import datetime
 
+import qrcode
 from fpdf import FPDF
 
-from . import db, engine as E
+from . import db, engine as E, verify
 from .rules import BASE
 
 FONTS = os.path.join(BASE, "static", "fonts")
@@ -15,9 +16,9 @@ UR = {"invoice": "رسید", "order": "آرڈر نمبر", "version": "ورژن"
       "date": "تاریخ", "delivery": "ڈیلیوری", "item": "آئٹم", "qty": "مقدار", "rate": "ریٹ", "amount": "رقم",
       "total": "کل رقم", "payment": "ادائیگی", "credit": "ادھار (کھاتہ)", "cash": "نقد", "balance": "کھاتہ بیلنس",
       "removed": "ہٹا دیا گیا", "changed": "تبدیل شدہ", "was": "پہلے", "thanks": "شکریہ! دوبارہ تشریف لائیں",
-      "status": "اسٹیٹس", "changes": "تبدیلیاں"}
+      "status": "اسٹیٹس", "changes": "تبدیلیاں", "scan": "تصدیق کے لیے اسکین کریں"}
 EN = {k: k.capitalize() for k in UR}
-EN.update(order="Order #", credit="Credit (khata)", cash="Cash", balance="Khata balance", was="was",
+EN.update(scan="Scan to verify", order="Order #", credit="Credit (khata)", cash="Cash", balance="Khata balance", was="was",
           thanks="Thank you for shopping with us!", removed="removed", changed="changed")
 
 
@@ -63,12 +64,30 @@ def build(order_id, lang="en", version=None):
     pdf.set_xy(10, 19)
     pdf.cell(190, 8, f"{T['order']} {order_id}   ·   {T['version']} v{ver}   ·   {T['status']}: {o['status']}", align=A)
     pdf.set_text_color(20, 20, 20)
-    pdf.set_y(40)
 
     def shaping(on):
         if rtl:
             pdf.set_text_shaping(use_shaping_engine=on, direction="rtl" if on else "ltr", script="arab" if on else None,
                                  language="urd" if on else None)
+
+    # unique QR for this invoice version -> /verify/<token>
+    vurl = verify.url_for(order_id, ver)
+    qr = qrcode.QRCode(border=1, box_size=8, error_correction=qrcode.constants.ERROR_CORRECT_M)
+    qr.add_data(vurl)
+    qx = 10 if rtl else 166
+    pdf.image(qr.make_image(fill_color="black", back_color="white").get_image(), x=qx, y=38, w=34, h=34)
+    shaping(rtl)
+    pdf.set_font(F, "B", 7)
+    pdf.set_xy(qx - 3, 72.5)
+    pdf.cell(40, 4, f"{T['scan']} · v{ver}", align="C")
+    shaping(False)
+    pdf.set_font("dv", "", 4.5)
+    pdf.set_text_color(110, 110, 110)
+    pdf.set_xy(qx - 6, 76.5)
+    pdf.cell(46, 3, vurl, align="C")
+    pdf.set_text_color(20, 20, 20)
+    shaping(True)
+    pdf.set_y(40)
 
     def kv(k, val):
         if not rtl:
@@ -93,6 +112,7 @@ def build(order_id, lang="en", version=None):
     pay = T["credit"] if o["payment"] == "credit" else T["cash"]
     kv("payment", pay)
     pdf.ln(3)
+    pdf.set_y(max(pdf.get_y(), 83))  # keep the table below the QR code and its caption
 
     cols = [("item", 82), ("qty", 30), ("rate", 34), ("amount", 34)]
     if rtl:

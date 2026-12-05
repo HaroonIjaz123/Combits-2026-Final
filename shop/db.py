@@ -51,6 +51,9 @@ CREATE TABLE IF NOT EXISTS ledger (
 CREATE TABLE IF NOT EXISTS deliveries (
   id SERIAL PRIMARY KEY, order_id INT, version INT, phone TEXT, status TEXT, detail TEXT,
   provider_id TEXT, created_at TIMESTAMPTZ DEFAULT now());
+CREATE TABLE IF NOT EXISTS invoice_qr (
+  token TEXT PRIMARY KEY, order_id INT NOT NULL, version INT NOT NULL, scans INT DEFAULT 0,
+  last_scan TIMESTAMPTZ, created_at TIMESTAMPTZ DEFAULT now(), UNIQUE (order_id, version));
 CREATE TABLE IF NOT EXISTS wa_checks (
   number TEXT PRIMARY KEY, exists_wa BOOLEAN, checked_at TIMESTAMPTZ DEFAULT now());
 CREATE TABLE IF NOT EXISTS stock_moves (
@@ -59,7 +62,7 @@ CREATE TABLE IF NOT EXISTS stock_moves (
 """
 
 TABLES = ["products", "daily_prices", "customers", "orders", "order_versions", "messages",
-          "conversations", "decisions", "corrections", "traces", "ledger", "stock_moves", "deliveries"]
+          "conversations", "decisions", "corrections", "traces", "ledger", "stock_moves", "deliveries", "invoice_qr"]
 
 
 def url():

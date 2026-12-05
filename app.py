@@ -13,7 +13,7 @@ load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
 
 from flask import Flask, Response, jsonify, render_template, request, send_file  # noqa: E402
 
-from shop import bot, db, engine as E, invoice, loader, whatsapp  # noqa: E402
+from shop import bot, db, engine as E, invoice, loader, verify, whatsapp  # noqa: E402
 from shop.rules import BASE  # noqa: E402
 
 app = Flask(__name__)
@@ -150,6 +150,8 @@ def order(oid):
     if not o:
         return jsonify({"error": "not found"}), 404
     vers = db.q("SELECT * FROM order_versions WHERE order_id=%s ORDER BY version", (oid,))
+    for v in vers:
+        v["verify_url"] = verify.url_for(oid, v["version"])
     dels = db.q("SELECT * FROM deliveries WHERE order_id=%s ORDER BY id DESC", (oid,))
     return J({"order": o, "versions": vers, "whatsapp": bot.whatsapp_text(oid) if o["version"] else None,
               "deliveries": dels})
@@ -158,6 +160,19 @@ def order(oid):
 @app.post("/api/orders/<int:oid>/send-receipt")
 def resend_receipt(oid):
     return jsonify(whatsapp.send_receipt(oid, (request.get_json(silent=True) or {}).get("lang")))
+
+
+@app.get("/verify/<token>")
+def verify_page(token):
+    """Opened by scanning the QR code on an invoice."""
+    v = verify.resolve(token)
+    return render_template("verify.html", v=v), (200 if v["valid"] else 404)
+
+
+@app.get("/api/verify/<token>")
+def verify_api(token):
+    v = verify.resolve(token, count_scan=False)
+    return jsonify(v), (200 if v["valid"] else 404)
 
 
 @app.get("/api/whatsapp/check")

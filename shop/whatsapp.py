@@ -68,7 +68,10 @@ def state():
         return {"mode": "dry_run", "state": "not configured"}
     try:
         r = requests.get(_u("getStateInstance"), timeout=TIMEOUT)
-        return {"mode": "live", "state": r.json().get("stateInstance", r.text[:100])}
+        try:
+            return {"mode": "live", "state": r.json().get("stateInstance", "unknown")}
+        except ValueError:
+            return {"mode": "live", "state": f"GREEN-API temporarily unreachable (HTTP {r.status_code})"}
     except Exception as e:
         return {"mode": "live", "state": f"error: {e}"}
 

@@ -263,6 +263,23 @@ def main():
             check(f"PDF invoice downloads ({lang})", b.content[:4] == b"%PDF" and len(b.content) > 5000, len(b.content))
             open(os.path.join(OUT, "downloads", f"invoice_{oid}_{lang}.pdf"), "wb").write(b.content)
 
+        # QR invoice verification (what a phone sees after scanning the QR on each invoice version)
+        vers = app.api(f"/api/orders/{oid}")["versions"]
+        urls = {v["version"]: v["verify_url"] for v in vers}
+        check("every invoice version has its own unique QR verify link", len(set(urls.values())) == len(vers) >= 2, urls)
+        path = lambda u: app.url + "/verify/" + u.rsplit("/verify/", 1)[1]
+        app.d.get(path(urls[1])); time.sleep(1)
+        body = app.d.find_element(By.TAG_NAME, "body").text
+        check("scanning OLD invoice v1 -> genuine + 'updated invoice available v2'",
+              has(body, "genuine invoice", "updated invoice available", "v2"), body[:300], app.shot("qr verify old v1"))
+        app.d.get(path(urls[max(urls)])); time.sleep(1)
+        body = app.d.find_element(By.TAG_NAME, "body").text
+        check("scanning latest invoice -> 'this is the latest version' + order status",
+              has(body, "genuine invoice", "latest version", "order status"), body[:300], app.shot("qr verify latest"))
+        app.d.get(app.url + "/verify/not-a-real-code"); time.sleep(1)
+        check("fake QR code -> 'invoice not recognised'", has(app.d.find_element(By.TAG_NAME, "body").text, "not recognised"))
+        app.d.get(app.url); app.wait(lambda d: d.find_elements(By.CSS_SELECTOR, "#custSel option"), 20); time.sleep(1)
+
         # owner marks packed
         app.tab("dash")
         app.wait(lambda d: d.find_elements(By.CSS_SELECTOR, f".ocard[data-id='{oid}'] [data-act=packed]"), 15)
