@@ -34,10 +34,8 @@
     edges: new THREE.EdgesGeometry(new THREE.BoxGeometry(BIN.w, BIN.h, BIN.d)),
     fill: new THREE.BoxGeometry(BIN.w * 0.9, 1, BIN.d * 0.9),
     cube: new THREE.BoxGeometry(0.2, 0.2, 0.2),
-    ring: new THREE.BufferGeometry().setFromPoints((() => {
-      const w = BIN.w * 0.56, d = BIN.d * 0.56;
-      return [[-w, -d], [w, -d], [w, -d], [w, d], [w, d], [-w, d], [-w, d], [-w, -d]].map(([x, z]) => new THREE.Vector3(x, 0, z));
-    })()),
+    ring: new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(-BIN.w * 0.62, 0, BIN.d / 2 + 0.02),
+                                                    new THREE.Vector3(BIN.w * 0.62, 0, BIN.d / 2 + 0.02)]),
   };
   const cubeMat = { up: new THREE.MeshStandardMaterial({ color: UP, transparent: true }), down: new THREE.MeshStandardMaterial({ color: DOWN, transparent: true }) };
 
@@ -85,7 +83,7 @@
       const edges = new THREE.LineSegments(G.edges, edgeMat); edges.position.y = BIN.h / 2; edges.computeLineDistances();
       const fillMat = new THREE.MeshStandardMaterial({ color: STATUS.ok, roughness: 0.45, transparent: true, opacity: 0.92, emissive: 0x000000 });
       const fill = new THREE.Mesh(G.fill, fillMat); fill.scale.y = 0.001;
-      const ringMat = new THREE.LineDashedMaterial({ color: 0x5f5e5a, dashSize: 0.08, gapSize: 0.06 });
+      const ringMat = new THREE.LineDashedMaterial({ color: 0x444441, dashSize: 0.1, gapSize: 0.06 });
       const ring = new THREE.LineSegments(G.ring, ringMat); ring.computeLineDistances();
       group.add(glass, edges, fill, ring); root.add(group);
       const labelTop = document.createElement("div"); labelTop.className = "shelf-pct";
@@ -104,21 +102,30 @@
     renderer.setSize(w, h, false);
     if (!order.length) return;
     const L = layout(order.length), depth = (L.rows - 1) * BIN.rowGap;
-    const pts = [];
-    for (const x of [-L.width / 2 - 0.3, L.width / 2 + 0.3]) for (const z of [BIN.d / 2 + 0.35, -depth - BIN.d / 2])
-      for (const y of [-0.55, BIN.h + 0.55]) pts.push(new THREE.Vector3(x, y, z));
-    const target = new THREE.Vector3(0, BIN.h * 0.62, -depth / 2);
+    const topPts = [], botPts = [];
+    for (const x of [-L.width / 2 - 0.25, L.width / 2 + 0.25]) {
+      for (const z of [BIN.d / 2, -depth - BIN.d / 2]) topPts.push(new THREE.Vector3(x, BIN.h + 0.14, z));  // bin tops (+hover lift)
+      botPts.push(new THREE.Vector3(x, -0.14, BIN.d / 2 + 0.35));                                      // shelf front edge
+    }
+    const topPad = 2 * 40 / h, botPad = 2 * 92 / h, sidePad = 2 * 12 / w;  // px reserved for % badge / label block
+    const target = new THREE.Vector3(0, BIN.h * 0.5, -depth / 2);
     const dir = new THREE.Vector3(0, L.rows > 1 ? 1.05 : 0.42, 1).normalize();  // look down more when rows stack
+    cam.clearViewOffset();
     let dist = 4;
     for (let k = 0; k < 60; k++) {
       cam.position.copy(target).addScaledVector(dir, dist); cam.lookAt(target); cam.updateMatrixWorld(); cam.updateProjectionMatrix();
-      const fits = [-0.12, 0, 0.12].every(a => pts.every(p => {
-        const q = p.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), a).project(cam);
-        return Math.abs(q.x) < 0.94 && q.y < 0.86 && q.y > -0.84;
-      }));
+      const ok = (p, a, test) => test(p.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), a).project(cam));
+      const fits = [-0.1, 0, 0.1].every(a =>
+        topPts.every(p => ok(p, a, q => q.y < 1 - topPad && Math.abs(q.x) < 1 - sidePad - 0.1)) &&
+        botPts.every(p => ok(p, a, q => q.y > -1 + botPad && Math.abs(q.x) < 1 - sidePad)));
       if (fits) break;
       dist *= 1.08;
     }
+    // centre the shelf vertically between the space kept for badges (top) and labels (bottom)
+    const ys = a => p => p.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), a).project(cam).y;
+    const top = Math.max(...topPts.map(ys(0))), bot = Math.min(...botPts.map(ys(0)));
+    const shift = ((1 - topPad) + (-1 + botPad) - (top + bot)) / 2;   // NDC units, + means move content up
+    if (Math.abs(shift) > 0.01) { cam.setViewOffset(w, h, 0, shift * h / 2, w, h); cam.updateProjectionMatrix(); }
   }
 
   function setStock(products) {
@@ -138,7 +145,10 @@
       b.ring.position.y = BIN.h * Math.min(1, (p.reorder || 0) / (p.full || 1));
       b.labelTop.textContent = st === "out" ? "OUT" : Math.round(b.target * 100) + "%";
       b.labelTop.dataset.st = st;
-      b.labelBottom.innerHTML = `<b>${p.sku}</b><span>${fmt(p.stock)} ${p.unit}</span><small>${esc(shortName(p.name))}</small>`;
+      const chip = st === "out" ? `<em class="chip out">Out of stock</em>`
+        : st === "low" ? `<em class="chip low">Low stock</em>` : `<em class="chip ok">In stock</em>`;
+      b.labelBottom.innerHTML = `<strong>${fmt(p.stock)} <i>${p.unit}</i></strong><b>${esc(shortName(p.name))}</b>${chip}<small>${p.sku}</small>`;
+      b.labelBottom.dataset.st = st;
       if (Math.abs(delta) > 1e-6 && visible()) animateChange(b, delta, p);
     });
     applyFilter();
@@ -245,7 +255,7 @@
       b.glassMat.emissive.setHex(b.flash > 0 ? b.flashCol : hover === b ? 0x334477 : 0x000000);
       b.glassMat.emissiveIntensity = b.flash > 0 ? b.flash * 0.8 : 1;
       b.fillMat.emissive.copy(tmp.setHex(b.flashCol)).multiplyScalar(b.flash * 0.35);
-      let [x, y] = screen(0, b.st === "out" ? BIN.h * 0.55 : fh + 0.14, BIN.d / 2, b.group);
+      let [x, y] = screen(0, b.st === "out" ? BIN.h * 0.55 : Math.max(fh, BIN.h * 0.18) + 0.14, BIN.d / 2, b.group);
       b.labelTop.style.transform = `translate(${x}px, ${y}px) translate(-50%, -100%)`;
       (b.badges || []).forEach((el, i) => {
         const [bx, by] = screen(0, BIN.h + 0.25, 0, b.group);

@@ -352,7 +352,7 @@ def main():
         app.tab("dash")
         app.d.execute_script("document.querySelector('.stock').scrollIntoView()"); time.sleep(1.5)
         prods = app.api("/api/board")["products"]
-        names = app.js("return [...document.querySelectorAll('#tower .shelf-name b')].map(b=>b.textContent)")
+        names = app.js("return [...document.querySelectorAll('#tower .shelf-name small')].map(b=>b.textContent)")
         check("3D shelf has one labelled bin per product", sorted(names) == sorted(p["sku"] for p in prods), names)
         pct = app.js("return [...document.querySelectorAll('#tower .shelf-pct')].map(x=>x.textContent)")
         check("out-of-stock bin is marked OUT on the shelf", "OUT" in pct, pct, app.shot("3d stock shelf"))
