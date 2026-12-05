@@ -118,6 +118,19 @@
 </main>
 
 <div id="modal" class="modal hidden"><div class="modal-card glass"><button class="x" id="modalX">✕</button><div id="modalBody"></div></div></div>
+<div id="rcpt" class="modal hidden"><div class="rcpt-card glass">
+  <div class="rcpt-bar">
+    <b id="rcptTitle">Receipt</b>
+    <div class="seg" id="rcptLang"><button data-l="en" class="on">English</button><button data-l="ur">اردو</button></div>
+    <select id="rcptVer" title="Invoice version"></select>
+    <span class="grow"></span>
+    <button class="btn sm ghost" id="rcptPrint">🖨 Print</button>
+    <a class="btn sm" id="rcptDl" href="#">⬇ Download PDF</a>
+    <button class="x" id="rcptX">✕</button>
+  </div>
+  <div class="rcpt-stage"><div class="paper"><iframe id="rcptFrame" title="Receipt preview"></iframe></div></div>
+  <div class="rcpt-foot muted" id="rcptFoot"></div>
+</div></div>
 <div id="toast"></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>

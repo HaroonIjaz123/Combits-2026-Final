@@ -54,7 +54,7 @@ function bubble(m) {
   if (m.media && m.kind === "photo") media = `<span class="kind">📷 handwritten list</span><img src="${esc(m.media)}">`;
   if (m.media && m.kind === "voice") media = `<span class="kind">🎤 voice note</span><audio controls src="${esc(m.media)}"></audio>`;
   let body = esc(m.body || "").replace(/\/invoice\/(\d+)\.pdf/g, (_, id) =>
-    `<a href="/invoice/${id}.pdf?lang=en" target="_blank">Invoice EN</a> · <a href="/invoice/${id}.pdf?lang=ur" target="_blank">رسید اردو</a>`);
+    `<a href="#" data-rcpt="${id}" data-lang="en">🧾 Preview receipt</a> · <a href="#" data-rcpt="${id}" data-lang="ur">رسید اردو</a>`);
   body = body.replace(/\*(.+?)\*/g, "<b>$1</b>").replace(/~(.+?)~/g, "<s>$1</s>");
   return `<div class="msg ${m.direction}">${media}${m.kind !== "text" && m.body ? `<span class="kind">transcript:</span>` : ""}${body}<time>${t}</time></div>`;
 }
@@ -79,7 +79,7 @@ async function loadCurOrder(oid) {
     ${(o.lines || []).map(l => `<div class="line ${l.removed ? "removed" : l.changed ? "changed" : ""}"><span>${esc(l.display || "?")} ${esc(l.name || l.raw_item || "")}${l.prev ? ` <small class="muted">(was ${esc(l.prev.display)})</small>` : ""}</span><b>${l.amount != null ? rs(l.removed ? 0 : l.amount) : "…"}</b></div>`).join("")}
     <div class="tot"><span>Total</span><span>${rs(o.total)}</span></div>
     <div class="muted" style="font-size:12px">${esc(o.payment)} · delivery ${esc(o.delivery)}</div>
-    ${o.version ? `<div class="btnrow"><a class="btn sm" target="_blank" href="/invoice/${o.id}.pdf?lang=en&dl=1">⬇ PDF EN</a><a class="btn sm" target="_blank" href="/invoice/${o.id}.pdf?lang=ur&dl=1">⬇ PDF اردو</a></div>` : ""}`;
+    ${o.version ? `<div class="btnrow"><button class="btn sm" data-rcpt="${o.id}" data-lang="en">🧾 Preview receipt</button><a class="btn sm ghost" href="/invoice/${o.id}.pdf?lang=en&dl=1">⬇ PDF EN</a><a class="btn sm ghost" href="/invoice/${o.id}.pdf?lang=ur&dl=1">⬇ PDF اردو</a></div>` : ""}`;
 }
 function typing(on) {
   $("#typing").innerHTML = on ? `<span class="dots"><span></span><span></span><span></span></span> processing` : "online";
@@ -158,11 +158,11 @@ async function loadBoard() {
       <div class="amt">${rs(o.total)} <small class="muted">${esc(o.payment)}</small></div>
       <div class="btnrow">${o.status === "new" ? `<button class="btn sm" data-act="packed">📦 Mark packed</button>` : ""}
         ${o.status === "packed" ? `<button class="btn sm ok" data-act="delivered">🚚 Delivered</button>` : ""}
-        ${o.version ? `<a class="btn sm ghost" target="_blank" href="/invoice/${o.id}.pdf?lang=en">EN</a><a class="btn sm ghost" target="_blank" href="/invoice/${o.id}.pdf?lang=ur">اردو</a>` : ""}</div></div>`).join("") || `<div class="muted" style="font-size:12px">—</div>`;
+        ${o.version ? `<button class="btn sm ghost" data-rcpt="${o.id}" data-lang="en">🧾 Receipt</button>` : ""}</div></div>`).join("") || `<div class="muted" style="font-size:12px">—</div>`;
   });
   document.querySelectorAll(".ocard").forEach(c => c.onclick = async e => {
     const act = e.target.dataset.act;
-    if (e.target.tagName === "A") return;
+    if (e.target.tagName === "A" || e.target.dataset.rcpt) return;
     if (act) { e.stopPropagation(); const r = await post(`/api/orders/${c.dataset.id}/status`, { status: act }); toast(r.ok ? `Order #${c.dataset.id} → ${act}` : r.error); window.Scene3D.burst(0xb57bff); return loadBoard(); }
     openOrder(c.dataset.id);
   });
@@ -219,7 +219,7 @@ async function openOrder(id) {
       <span>${l.sku && !l.removed ? `<select data-line="${l.id}" title="Correct item (bot learns)">${opts(l.sku)}</select>` : ""} <b>${rs(l.removed ? 0 : l.amount)}</b></span></div>`).join("")}
     <div class="tot"><span>Total</span><span>${rs(o.total)}</span></div>
     ${d.versions.length ? `<h3 style="margin-top:14px">Versions</h3>` + d.versions.map(v => `<div class="line"><span>v${v.version} · ${rs(v.total)} ${(v.changes || []).length ? "· " + esc(v.changes.join("; ")) : ""}</span>
-      <span><a class="btn sm ghost" target="_blank" href="/invoice/${o.id}.pdf?lang=en&v=${v.version}">EN</a> <a class="btn sm ghost" target="_blank" href="/invoice/${o.id}.pdf?lang=ur&v=${v.version}">اردو</a></span></div>`).join("") : ""}
+      <span><button class="btn sm ghost" data-rcpt="${o.id}" data-lang="en" data-v="${v.version}">🧾 EN</button> <button class="btn sm ghost" data-rcpt="${o.id}" data-lang="ur" data-v="${v.version}">🧾 اردو</button></span></div>`).join("") : ""}
     ${d.whatsapp ? `<h3 style="margin-top:14px">WhatsApp confirmation</h3><div class="wa-preview">${esc(d.whatsapp)}</div>
       <div class="btnrow"><button class="btn sm" id="copyWa">Copy</button></div>` : ""}`;
   $("#modal").classList.remove("hidden");
@@ -229,6 +229,42 @@ async function openOrder(id) {
     toast(r.ok ? `Learned: "${r.learned.phrase}" → ${r.learned.sku}` : "Failed"); openOrder(o.id); loadBoard();
   });
 }
+/* ---------------- receipt preview ---------------- */
+const R = { id: null, lang: "en", v: null, versions: [] };
+function rcptUrl(dl) { return `/invoice/${R.id}.pdf?lang=${R.lang}${R.v ? "&v=" + R.v : ""}${dl ? "&dl=1" : ""}#toolbar=0&view=FitH`; }
+function renderRcpt(anim) {
+  $("#rcptFrame").src = rcptUrl(false);
+  $("#rcptDl").href = rcptUrl(true).split("#")[0];
+  document.querySelectorAll("#rcptLang button").forEach(b => b.classList.toggle("on", b.dataset.l === R.lang));
+  $("#rcptVer").value = R.v || (R.versions.at(-1)?.version ?? "");
+  const cur = R.versions.find(x => x.version == $("#rcptVer").value);
+  $("#rcptFoot").textContent = cur ? `v${cur.version} · ${rs(cur.total)}${(cur.changes || []).length ? " · changes: " + cur.changes.join("; ") : ""}` : "";
+  if (anim) { const p = $(".paper"); p.classList.remove("swap"); void p.offsetWidth; p.classList.add("swap"); }
+}
+async function openReceipt(id, lang = "en", v = null) {
+  const d = await api("/api/orders/" + id);
+  if (!d.order || !d.order.version) return toast("Receipt is available after the order is confirmed");
+  Object.assign(R, { id, lang, v: v ? +v : null, versions: d.versions });
+  $("#rcptTitle").textContent = `Receipt · Order #${id}`;
+  $("#rcptVer").innerHTML = d.versions.map(x => `<option value="${x.version}">v${x.version}${x.version === d.order.version ? " (latest)" : ""}</option>`).join("");
+  $("#rcpt").classList.remove("hidden");
+  const p = $(".paper"); p.style.animation = "none"; void p.offsetWidth; p.style.animation = "";
+  renderRcpt(false);
+  window.Scene3D.burst(0x5b8cff);
+}
+document.addEventListener("click", e => {
+  const t = e.target.closest("[data-rcpt]");
+  if (!t) return;
+  e.preventDefault(); e.stopPropagation();
+  openReceipt(t.dataset.rcpt, t.dataset.lang || "en", t.dataset.v || null);
+}, true);
+document.querySelectorAll("#rcptLang button").forEach(b => b.onclick = () => { R.lang = b.dataset.l; renderRcpt(true); });
+$("#rcptVer").onchange = () => { R.v = +$("#rcptVer").value; renderRcpt(true); };
+$("#rcptPrint").onclick = () => { try { $("#rcptFrame").contentWindow.print(); } catch (err) { window.open(rcptUrl(false), "_blank"); } };
+$("#rcptX").onclick = () => $("#rcpt").classList.add("hidden");
+$("#rcpt").onclick = e => { if (e.target.id === "rcpt") $("#rcpt").classList.add("hidden"); };
+document.addEventListener("keydown", e => { if (e.key === "Escape") { $("#rcpt").classList.add("hidden"); $("#modal").classList.add("hidden"); } });
+
 $("#modalX").onclick = () => $("#modal").classList.add("hidden");
 $("#modal").onclick = e => { if (e.target.id === "modal") $("#modal").classList.add("hidden"); };
 
