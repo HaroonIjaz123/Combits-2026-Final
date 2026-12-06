@@ -459,8 +459,6 @@ def export_stock():
              E.low_stock(p) or "ok"] for p in E.products()]
     return csv_response(rows, ["SKU", "Item Name", "Stock", "Unit", "Price Today (Rs)", "Bulk Rule", "Alert"],
                         f"stock_{date.today()}.csv")
-
-
 @app.get("/export/ledger.csv")
 def export_ledger():
     day = request.args.get("day") or str(date.today())
