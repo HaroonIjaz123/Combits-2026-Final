@@ -296,7 +296,7 @@ nav { display: flex; flex-direction: column; gap: 5px; }
   border: 1px solid transparent;
   border-radius: 9px;
 }
-.newnum input { flex: 1; padding: 8px 10px; font-size: 11px; }
+.newnum input { min-width: 0; flex: 1; padding: 8px 10px; font-size: 11px; }
 .newnum input::placeholder, #msgIn::placeholder { color: var(--subtle); }
 .newnum button { padding: 0 13px; color: var(--accent); background: var(--accent-soft); border: 1px solid var(--accent-border); border-radius: 9px; cursor: pointer; font-size: 11px; font-weight: 600; }
 .wa-body {
@@ -491,7 +491,7 @@ nav { display: flex; flex-direction: column; gap: 5px; }
 .kpi::after { position: absolute; right: -24px; bottom: -34px; width: 85px; height: 85px; background: radial-gradient(circle, var(--c, var(--accent)) 0, transparent 70%); content: ""; opacity: .08; }
 .dash-grid { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(310px, .8fr); gap: 14px; align-items: start; }
 .board, .decisions, .stock, .summary { min-width: 0; padding: 18px; }
-.cols { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 195px), 1fr)); gap: 8px; }
 .col { min-width: 0; min-height: 230px; padding: 10px; background: var(--surface-inset); border: 1px solid var(--border); border-radius: 11px; }
 .col h4 { display: flex; align-items: center; gap: 7px; margin: 0 0 11px; font-size: 10px; font-weight: 600; }
 .dot { display: inline-block; width: 7px; height: 7px; flex: none; border-radius: 50%; }
@@ -1052,9 +1052,12 @@ nav { display: flex; flex-direction: column; gap: 5px; }
 .msg time { position: static !important; display: block; margin-top: 4px; text-align: right; white-space: nowrap; line-height: 1; }
 
 /* live orders board: each column scrolls on its own when orders pile up */
-.cols .col { display: flex; flex-direction: column; max-height: 560px; }
-.cols .col .list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-right: 4px;
+.cols .col { display: flex; flex-direction: column; min-height: 0; }
+.cols .col .list { flex: none; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-right: 4px;
   scrollbar-width: thin; scrollbar-color: var(--accent) transparent; }
+.cols .ocard { overflow-wrap: anywhere; }
+.cols .ocard .wab, .cols .ocard .btn { max-width: 100%; white-space: normal; }
+.cols .ocard:last-child { margin-bottom: 0; }
 .cols .col .list::-webkit-scrollbar { width: 8px; }
 .cols .col .list::-webkit-scrollbar-thumb { background: var(--accent); border-radius: 8px; }
 .cols .col .list::-webkit-scrollbar-track { background: transparent; }

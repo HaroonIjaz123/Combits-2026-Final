@@ -62,7 +62,7 @@
           <div class="wa-title"><b>Kiryana Store</b><small id="typing" aria-live="polite">online</small></div>
           <select id="custSel" title="Send as"></select>
         </div>
-        <div class="newnum"><input id="newPhone" inputmode="tel" autocomplete="off" placeholder="or type a number e.g. 0333-0000001"><button id="useNum">Use</button></div>
+        <form class="newnum" id="customerForm"><input id="newName" aria-label="Customer name" autocomplete="name" placeholder="Customer name" required><input id="newPhone" type="tel" aria-label="Phone number" autocomplete="tel" placeholder="Phone e.g. 0333-0000001" required><button id="useNum" type="submit">Use</button></form>
         <div id="numCheck" class="numcheck" aria-live="polite"></div>
         <div class="wa-body" id="chatBody">
           <div class="chat-empty" role="status">

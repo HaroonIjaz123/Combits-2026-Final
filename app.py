@@ -119,6 +119,23 @@ def practice():
     return jsonify(json.load(open(path, encoding="utf-8")) if os.path.exists(path) else [])
 
 
+@app.post("/api/customers")
+def save_customer():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify(error="Enter a name and phone number"), 400
+    name, number = data.get("name"), data.get("phone")
+    if not isinstance(name, str) or not name.strip() or not isinstance(number, str):
+        return jsonify(error="Enter a name and phone number"), 400
+    phone = loader.norm_phone(number)
+    if not 10 <= sum(ch.isdigit() for ch in phone) <= 15:
+        return jsonify(error="Enter a valid phone number"), 400
+    row = db.one("""INSERT INTO customers (phone, name) VALUES (%s, %s)
+                    ON CONFLICT (phone) DO UPDATE SET name=EXCLUDED.name
+                    RETURNING phone""", (phone, name.strip()))
+    return jsonify(row)
+
+
 @app.get("/api/customers")
 def customers():
     return J(db.q("SELECT * FROM customers ORDER BY is_new, name NULLS LAST"))

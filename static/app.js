@@ -140,9 +140,27 @@ $("#newPhone").addEventListener("input", () => {
     } catch (e) { if (seq === numSeq) showNumCheck("error", "Couldn't verify WhatsApp right now"); }
   }, 500);
 });
-$("#newPhone").addEventListener("keydown", e => { if (e.key === "Enter") $("#useNum").click(); });
-
-$("#useNum").onclick = () => { const v = $("#newPhone").value.trim(); if (!v) return; phone = v; lastMsgId = 0; $("#chatBody").innerHTML = ""; loadCustomers(v); refresh(); };
+$("#customerForm").onsubmit = async event => {
+  event.preventDefault();
+  const name = $("#newName").value.trim();
+  const number = phoneShape($("#newPhone").value);
+  if (!name || number.state !== "complete") return toast("Enter a name and a valid mobile number");
+  const button = $("#useNum");
+  button.disabled = true;
+  try {
+    const result = await post("/api/customers", {name, phone: number.number});
+    if (!result.phone) return toast(result.error || "Could not save customer");
+    phone = result.phone;
+    lastMsgId = 0;
+    $("#chatBody").innerHTML = "";
+    await loadCustomers(phone);
+    refresh();
+  } catch {
+    toast("Could not save customer. Please try again.");
+  } finally {
+    button.disabled = false;
+  }
+};
 $("#chatBody").onclick = e => {
   if (!e.target.closest("#emptyPractice")) return;
   const practice = $("#practice");
@@ -202,7 +220,7 @@ function typing(on) {
   $("#chatBody").scrollTop = 1e9;
 }
 async function send(text, file) {
-  if (!phone) { phone = $("#newPhone").value.trim(); if (!phone) return toast("Pick or type a customer number"); }
+  if (!phone) return toast("Select a customer or enter a name and phone, then press Use");
   if (busy) return; busy = true;
   const fd = new FormData(); fd.append("phone", phone);
   if (text) fd.append("text", text);
@@ -256,10 +274,11 @@ $("#recBtn").onclick = async () => {
 /* practice inputs (read from data file via API) */
 async function loadPractice() {
   const ps = await api("/api/practice");
-  $("#practice").innerHTML = ps.map((p, i) => `<button class="chip" data-i="${i}"><small>${esc(p.from)}</small>${esc(p.text)}</button>`).join("");
+  $("#practice").innerHTML = ps.map((p, i) => `<button class="chip" data-i="${i}"><small>${esc(p.from || "Selected customer")}</small>${esc(p.text)}</button>`).join("");
   document.querySelectorAll("#practice .chip").forEach(b => b.onclick = async () => {
     const p = ps[b.dataset.i];
-    if (p.from !== phone) { phone = p.from; lastMsgId = 0; $("#chatBody").innerHTML = ""; await loadCustomers(phone); await loadChat(); }
+    if (!p.from && !phone) { toast("Select a customer or enter a phone number first."); return; }
+    if (p.from && p.from !== phone) { phone = p.from; lastMsgId = 0; $("#chatBody").innerHTML = ""; await loadCustomers(phone); await loadChat(); }
     send(p.text);
   });
 }
@@ -270,6 +289,13 @@ function countUp(el, to, fmt) {
   const from = prevKpi[el.id] || 0; prevKpi[el.id] = to; const t0 = performance.now();
   (function f(t) { const k = Math.min(1, (t - t0) / 700); el.textContent = fmt(from + (to - from) * (1 - Math.pow(1 - k, 3))); if (k < 1) requestAnimationFrame(f); })(t0);
 }
+const orderCardSize = new ResizeObserver(entries => {
+  for (const {target} of entries) {
+    if (target.parentElement && target.offsetHeight)
+      target.parentElement.style.maxHeight = target.offsetHeight + "px";
+  }
+});
+
 async function loadBoard() {
   const d = await api("/api/board");
   products = d.products;
@@ -285,6 +311,9 @@ async function loadBoard() {
     const os = d.orders.filter(o => o.status === col.dataset.st);
     const sig = os.map(o => o.id + ":" + o.version + ":" + o.updated_at + ":" + o.wa_status).join("|");
     if (list.dataset.sig === sig) return; list.dataset.sig = sig;
+    const previous = list.querySelector(".ocard");
+    if (previous) orderCardSize.unobserve(previous);
+    list.style.removeProperty("max-height");
     list.innerHTML = os.map(o => `<div class="ocard" data-id="${o.id}">
       <div class="top"><span>#${o.id} ${esc(o.customer || o.phone)}</span>${o.version > 1 ? `<span class="ver">v${o.version} edited</span>` : ""}</div>
       <div class="muted">${(o.lines || []).filter(l => !l.removed).map(l => esc((l.display || "") + " " + (l.name || l.raw_item || ""))).join(", ")}</div>
@@ -292,6 +321,7 @@ async function loadBoard() {
       <div class="btnrow">${o.status === "new" ? `<button class="btn sm" data-act="packed">📦 Mark packed</button>` : ""}
         ${o.status === "packed" ? `<button class="btn sm ok" data-act="delivered">🚚 Delivered</button>` : ""}
         ${o.version ? `<button class="btn sm ghost" data-rcpt="${o.id}" data-lang="en">🧾 Receipt</button>` : ""}</div></div>`).join("") || `<div class="muted" style="font-size:12px">—</div>`;
+    if (os.length > 1) orderCardSize.observe(list.firstElementChild);
   });
   document.querySelectorAll(".ocard").forEach(c => c.onclick = async e => {
     const act = e.target.dataset.act;

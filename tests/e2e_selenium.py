@@ -86,6 +86,8 @@ class App:
         if phone in opts:
             Select(self.d.find_element(By.ID, "custSel")).select_by_value(phone)
         else:
+            name = self.d.find_element(By.ID, "newName")
+            name.clear(); name.send_keys("Test customer")
             box = self.d.find_element(By.ID, "newPhone")
             box.clear(); box.send_keys(phone)
             self.d.find_element(By.ID, "useNum").click()
@@ -164,6 +166,8 @@ def main():
         sys.exit(f"App is not running at {args.url}. Start it with: .venv/bin/python app.py")
     print("Resetting data to sample input files…")
     requests.post(args.url + "/api/admin/load", timeout=60)
+    with open(os.path.join(FIX, "tariq_customer.json"), "rb") as customer:
+        requests.post(args.url + "/api/admin/load", files={"customers": customer}, timeout=60).raise_for_status()
     # never send real WhatsApp messages to the made-up test numbers
     r = requests.post(args.url + "/api/whatsapp/mode", json={"dry_run": True}, timeout=10)
     if r.status_code != 200 or r.json().get("mode") != "dry_run":

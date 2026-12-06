@@ -1,0 +1,15 @@
+{\rtf1\ansi\deff0{\fonttbl{\f0 Calibri;}}\f0\fs32\b Round 2 Requirements Check\b0\par
+\fs22 Kiryana Agent | Code review only; the live demo was not tested.\par
+\par\fs26\b Covered in the code\b0\fs22\par
+- Accepts text, voice notes and list photos. Uses past orders to match items and understands local units like paao and darjan.\par
+- Checks stock, prices, discounts and credit limits on new orders. Shows the price difference when offering a substitute.\par
+- Flags risky or duplicate orders. The owner can track orders, approve requests and correct items.\par
+- Supports order edits and alerts the owner if an order is already packed. Generates English and Urdu invoices, stock reports and sales and credit records.\par
+\par\fs26\b Not covered\b0\fs22\par
+- If an edit raises the bill, the app does not check the credit limit again.\par
+- If two items match an edit, the app can change the first one without asking which item the customer meant.\par
+\par\fs26\b Improvements before judging\b0\fs22\par
+1. Ask which item to change. Get owner approval if an edit takes the customer over their credit limit.\par
+2. Test a real mixed-language voice note and a new handwritten list. Check speed, Urdu invoice text, highlighted changes and export totals.\par
+3. Verify that a test phone receives the WhatsApp receipt. Rehearse the three-minute demo and check that the submitted commit matches the clean local copy.\par
+}
