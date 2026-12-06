@@ -274,12 +274,10 @@ $("#recBtn").onclick = async () => {
 /* practice inputs (read from data file via API) */
 async function loadPractice() {
   const ps = await api("/api/practice");
-  $("#practice").innerHTML = ps.map((p, i) => `<button class="chip" data-i="${i}"><small>${esc(p.from || "Selected customer")}</small>${esc(p.text)}</button>`).join("");
-  document.querySelectorAll("#practice .chip").forEach(b => b.onclick = async () => {
-    const p = ps[b.dataset.i];
-    if (!p.from && !phone) { toast("Select a customer or enter a phone number first."); return; }
-    if (p.from && p.from !== phone) { phone = p.from; lastMsgId = 0; $("#chatBody").innerHTML = ""; await loadCustomers(phone); await loadChat(); }
-    send(p.text);
+  $("#practice").innerHTML = ps.map((p, i) => `<button class="chip" data-i="${i}"><small>Selected customer</small>${esc(p.text)}</button>`).join("");
+  document.querySelectorAll("#practice .chip").forEach(b => b.onclick = () => {
+    if (!phone) return toast("Select a customer first.");
+    send(ps[b.dataset.i].text);
   });
 }
 
